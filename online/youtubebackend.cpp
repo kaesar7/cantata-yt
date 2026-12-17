@@ -22,27 +22,41 @@
  */
 
 #include "youtubebackend.h"
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 
 static const int constSearchTimeout = 60 * 1000;
 static const int constResolveTimeout = 30 * 1000;
+static const int constProbeTimeout = 8 * 1000;
+// Freshly issued googlevideo URLs can reject requests for several seconds.
+// Probe immediately, then again after 2s and 6s before trying another client.
+static const int constProbeRetryDelays[] = {2000, 4000};
+static const int constMaxExtractionAttempts = 2;
 static const int constMaxResults = 50;
 static const char* constEnvVar = "CANTATA_YTDLP";
 static const QLatin1String constScheme("cantata-stream-youtube");
 
-static QStringList resolveArguments(const QString& videoId)
+static QStringList resolveArguments(const QString& videoId, const QString& excludeClient = QString())
 {
 	QStringList args;
 	args << QLatin1String("--no-config") << QLatin1String("--no-playlist") << QLatin1String("--no-warnings")
 	     << QLatin1String("--skip-download") << QLatin1String("--format") << QLatin1String("bestaudio/best")
-	     << QLatin1String("--get-url") << QStringLiteral("https://www.youtube.com/watch?v=") + videoId;
+	     << QLatin1String("--get-url");
+	if (!excludeClient.isEmpty()) {
+		args << QLatin1String("--extractor-args") << QStringLiteral("youtube:player_client=default,-") + excludeClient;
+	}
+	args << QStringLiteral("https://www.youtube.com/watch?v=") + videoId;
 	return args;
 }
 
@@ -58,11 +72,55 @@ static QString extractMediaUrl(const QByteArray& output)
 	return QString();
 }
 
+static QString playerClientToExclude(const QString& mediaUrl)
+{
+	// The media URL's "c" parameter identifies the player client that issued it.
+	// On fallback, remove that client from yt-dlp's current defaults instead of
+	// pinning a client name, so later yt-dlp releases remain usable.
+	const QUrlQuery query{QUrl(mediaUrl)};
+	const QString client = query.queryItemValue(QStringLiteral("c"));
+	if (client == QLatin1String("TVHTML5")) {
+		return QStringLiteral("tv_samsung");
+	}
+	if (client == QLatin1String("VISIONOS")) {
+		return QStringLiteral("visionos");
+	}
+	if (client == QLatin1String("WEB")) {
+		return QStringLiteral("web");
+	}
+	if (client == QLatin1String("MWEB")) {
+		return QStringLiteral("mweb");
+	}
+	if (client == QLatin1String("WEB_EMBEDDED_PLAYER")) {
+		return QStringLiteral("web_embedded");
+	}
+	if (client == QLatin1String("ANDROID")) {
+		return QStringLiteral("android");
+	}
+	if (client == QLatin1String("ANDROID_VR")) {
+		return QStringLiteral("android_vr");
+	}
+	if (client == QLatin1String("IOS")) {
+		return QStringLiteral("ios");
+	}
+	return QString();
+}
+
+static bool isRetryableProbeFailure(int status)
+{
+	return 0 == status || 403 == status || 408 == status || 429 == status || status >= 500;
+}
+
 YoutubeClient::YoutubeClient(QObject* parent)
-	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), operation(None)
+	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), probeTimer(new QTimer(this)), retryTimer(new QTimer(this)), network(nullptr), probeReply(nullptr),
+	  operation(None), extractionAttempt(0), probeAttempt(0)
 {
 	timeoutTimer->setSingleShot(true);
 	connect(timeoutTimer, &QTimer::timeout, this, &YoutubeClient::timeout);
+	probeTimer->setSingleShot(true);
+	connect(probeTimer, &QTimer::timeout, this, &YoutubeClient::probeTimeout);
+	retryTimer->setSingleShot(true);
+	connect(retryTimer, &QTimer::timeout, this, &YoutubeClient::startProbe);
 }
 
 YoutubeClient::~YoutubeClient()
@@ -112,21 +170,24 @@ QString YoutubeClient::videoIdFromPseudoUrl(const QString& url)
 
 void YoutubeClient::search(const QString& query, int maxResults)
 {
+	cancel();
 	QStringList args;
 	args << QLatin1String("--no-config") << QLatin1String("--flat-playlist") << QLatin1String("--dump-json")
 	     << QLatin1String("--skip-download") << QLatin1String("--no-warnings");
 	args << QStringLiteral("ytsearch%1:%2").arg(qBound(1, maxResults, constMaxResults)).arg(query);
-	start(Search, args);
+	startProcess(Search, args);
 }
 
-void YoutubeClient::resolve(const QString& videoId)
+void YoutubeClient::resolve(const QString& id)
 {
-	if (!isValidVideoId(videoId)) {
-		cleanup();
+	cancel();
+	if (!isValidVideoId(id)) {
 		Q_EMIT error(tr("Invalid YouTube video identifier."));
 		return;
 	}
-	start(Resolve, resolveArguments(videoId));
+	videoId = id;
+	extractionAttempt = 0;
+	startProcess(Resolve, resolveArguments(videoId));
 }
 
 QString YoutubeClient::resolveSync(const QString& videoId, QString* errorMessage, int timeoutMs)
@@ -148,40 +209,59 @@ QString YoutubeClient::resolveSync(const QString& videoId, QString* errorMessage
 		return QString();
 	}
 
-	QProcess proc;
-	proc.setProcessChannelMode(QProcess::SeparateChannels);
-	proc.start(exe, resolveArguments(videoId));
-	if (!proc.waitForStarted(5000)) {
-		setError(tr("Unable to run yt-dlp: %1").arg(proc.errorString()));
-		return QString();
-	}
-	if (!proc.waitForFinished(timeoutMs)) {
-		proc.kill();
-		proc.waitForFinished(1000);
-		setError(tr("yt-dlp took too long to resolve the stream."));
-		return QString();
-	}
-	if (QProcess::NormalExit != proc.exitStatus() || 0 != proc.exitCode()) {
-		setError(errorText(proc.readAllStandardError(), proc.exitCode()));
-		return QString();
-	}
+	YoutubeClient client;
+	QEventLoop loop;
+	QTimer deadline;
+	QString resolvedUrl;
+	QString failure;
+	bool timedOut = false;
 
-	const QString url = extractMediaUrl(proc.readAllStandardOutput());
-	if (url.isEmpty()) {
-		setError(tr("yt-dlp did not return a playable stream URL."));
+	deadline.setSingleShot(true);
+	QObject::connect(&client, &YoutubeClient::resolveFinished, &loop, [&](const QString& url) {
+		resolvedUrl = url;
+		loop.quit();
+	});
+	QObject::connect(&client, &YoutubeClient::error, &loop, [&](const QString& message) {
+		if (failure.isEmpty()) {
+			failure = message;
+		}
+		loop.quit();
+	});
+	QObject::connect(&deadline, &QTimer::timeout, &loop, [&]() {
+		timedOut = true;
+		loop.quit();
+	});
+
+	deadline.start(qMax(1, timeoutMs));
+	client.resolve(videoId);
+	if (resolvedUrl.isEmpty() && failure.isEmpty() && !timedOut) {
+		loop.exec();
 	}
-	return url;
+	deadline.stop();
+
+	if (!resolvedUrl.isEmpty()) {
+		return resolvedUrl;
+	}
+	if (timedOut) {
+		client.cancel();
+		setError(tr("YouTube resolution timed out."));
+	}
+	else {
+		setError(failure.isEmpty() ? tr("yt-dlp did not return a playable stream URL.") : failure);
+	}
+	return QString();
 }
 
-void YoutubeClient::start(Operation op, const QStringList& args)
+void YoutubeClient::startProcess(Operation op, const QStringList& args)
 {
-	cancel();
 	const QString exe = executable();
 	if (exe.isEmpty()) {
+		cleanup();
 		Q_EMIT error(tr("yt-dlp was not found. Install yt-dlp and ensure it is available in PATH."));
 		return;
 	}
 
+	cleanupProcess();
 	operation = op;
 	process = new QProcess(this);
 	process->setProcessChannelMode(QProcess::SeparateChannels);
@@ -196,7 +276,7 @@ void YoutubeClient::cancel()
 	cleanup();
 }
 
-void YoutubeClient::cleanup()
+void YoutubeClient::cleanupProcess()
 {
 	timeoutTimer->stop();
 	if (process) {
@@ -208,7 +288,30 @@ void YoutubeClient::cleanup()
 		}
 		p->deleteLater();
 	}
+}
+
+void YoutubeClient::stopProbe()
+{
+	probeTimer->stop();
+	retryTimer->stop();
+	if (probeReply) {
+		QNetworkReply* r = probeReply;
+		probeReply = nullptr;
+		disconnect(r, nullptr, this, nullptr);
+		r->abort();
+		r->deleteLater();
+	}
+}
+
+void YoutubeClient::cleanup()
+{
+	cleanupProcess();
+	stopProbe();
 	operation = None;
+	videoId.clear();
+	mediaUrl.clear();
+	extractionAttempt = 0;
+	probeAttempt = 0;
 }
 
 void YoutubeClient::processError(QProcess::ProcessError err)
@@ -230,6 +333,114 @@ void YoutubeClient::timeout()
 	const QString message = Search == operation ? tr("yt-dlp search timed out.") : tr("yt-dlp took too long to resolve the stream.");
 	cleanup();
 	Q_EMIT error(message);
+}
+
+void YoutubeClient::startProbe()
+{
+	if (mediaUrl.isEmpty()) {
+		cleanup();
+		Q_EMIT error(tr("yt-dlp did not return a playable stream URL."));
+		return;
+	}
+	if (!network) {
+		network = new QNetworkAccessManager(this);
+	}
+
+	QNetworkRequest request{QUrl(mediaUrl)};
+	request.setRawHeader("Range", "bytes=0-1");
+	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+	request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+	request.setMaximumRedirectsAllowed(5);
+	probeReply = network->get(request);
+	connect(probeReply, &QNetworkReply::metaDataChanged, this, &YoutubeClient::probeMetaDataChanged);
+	connect(probeReply, &QNetworkReply::finished, this, &YoutubeClient::probeFinished);
+	probeTimer->start(constProbeTimeout);
+}
+
+void YoutubeClient::probeMetaDataChanged()
+{
+	QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+	if (!reply || reply != probeReply) {
+		return;
+	}
+	const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+	if (status >= 200 && status < 300) {
+		finishProbeSuccess();
+	}
+	else if (status >= 400) {
+		probeFailed(status, reply->errorString(), isRetryableProbeFailure(status));
+	}
+}
+
+void YoutubeClient::probeFinished()
+{
+	QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+	if (!reply || reply != probeReply) {
+		return;
+	}
+	const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+	if (status >= 200 && status < 300) {
+		finishProbeSuccess();
+	}
+	else {
+		probeFailed(status, reply->errorString(), isRetryableProbeFailure(status));
+	}
+}
+
+void YoutubeClient::probeTimeout()
+{
+	if (!probeReply) {
+		return;
+	}
+	probeFailed(0, tr("request timed out"), true);
+}
+
+void YoutubeClient::finishProbeSuccess()
+{
+	const QString url = mediaUrl;
+	cleanup();
+	Q_EMIT resolveFinished(url);
+}
+
+void YoutubeClient::probeFailed(int status, const QString& detail, bool retryable)
+{
+	stopProbe();
+
+	if (retryable && probeAttempt < static_cast<int>(sizeof(constProbeRetryDelays) / sizeof(constProbeRetryDelays[0]))) {
+		retryTimer->start(constProbeRetryDelays[probeAttempt++]);
+		return;
+	}
+
+	QString message;
+	if (403 == status) {
+		message = tr("YouTube rejected the resolved media URL (HTTP 403).");
+	}
+	else if (429 == status) {
+		message = tr("YouTube rate-limited the resolved media URL (HTTP 429).");
+	}
+	else if (status > 0) {
+		message = tr("YouTube media URL validation failed (HTTP %1).").arg(status);
+	}
+	else {
+		message = tr("Could not validate the resolved YouTube media URL: %1").arg(detail.isEmpty() ? tr("request failed") : detail);
+	}
+
+	if (extractionAttempt + 1 < constMaxExtractionAttempts) {
+		startFallbackResolution();
+		return;
+	}
+
+	cleanup();
+	Q_EMIT error(message);
+}
+
+void YoutubeClient::startFallbackResolution()
+{
+	const QString excludeClient = playerClientToExclude(mediaUrl);
+	++extractionAttempt;
+	mediaUrl.clear();
+	probeAttempt = 0;
+	startProcess(Resolve, resolveArguments(videoId, excludeClient));
 }
 
 QString YoutubeClient::errorText(const QByteArray& stderrData, int exitCode)
@@ -265,14 +476,16 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 	const QByteArray out = p->readAllStandardOutput();
 	const QByteArray err = p->readAllStandardError();
 	const Operation op = operation;
-	cleanup();
+	cleanupProcess();
 
 	if (QProcess::NormalExit != exitStatus || 0 != exitCode) {
+		cleanup();
 		Q_EMIT error(errorText(err, exitCode));
 		return;
 	}
 
 	if (Search == op) {
+		cleanup();
 		QList<YoutubeResult> results;
 		QSet<QString> seen;
 		for (const QString& line : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
@@ -309,9 +522,12 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 	if (Resolve == op) {
 		const QString url = extractMediaUrl(out);
 		if (!url.isEmpty()) {
-			Q_EMIT resolveFinished(url);
+			mediaUrl = url;
+			probeAttempt = 0;
+			startProbe();
 			return;
 		}
+		cleanup();
 		Q_EMIT error(tr("yt-dlp did not return a playable stream URL."));
 	}
 }

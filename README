@@ -100,8 +100,13 @@ Cantata may also use the following optional libraries:
     from MPD; its port is kept stable after first use. MPD must support HTTPS
     URLs and the audio format returned by yt-dlp. The URL also contains the
     Cantata host address, so changing that address can invalidate previously
-    saved links. If the resolver is unavailable, tracks fall back to direct
-    media URLs, which are time-limited.
+    saved links. Before returning a redirect, Cantata checks the resolved media
+    URL with a two-byte range request. Freshly issued YouTube media URLs can
+    briefly return HTTP 403, so such responses are retried after short delays,
+    then yt-dlp is asked to re-resolve without the player client that produced
+    the rejected URL. If the URL still cannot be validated, no redirect is
+    returned. If the resolver is unavailable, tracks fall back to direct media
+    URLs, which are time-limited.
 
 
 3. Building

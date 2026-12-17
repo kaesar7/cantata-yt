@@ -30,6 +30,8 @@
 #include <QString>
 #include <QStringList>
 
+class QNetworkAccessManager;
+class QNetworkReply;
 class QTimer;
 
 struct YoutubeResult {
@@ -58,7 +60,7 @@ public:
 	static bool isPseudoUrl(const QString& url);
 	static QString videoIdFromPseudoUrl(const QString& url);
 	static bool isValidVideoId(const QString& id);
-	static QString resolveSync(const QString& videoId, QString* errorMessage = nullptr, int timeoutMs = 30000);
+	static QString resolveSync(const QString& videoId, QString* errorMessage = nullptr, int timeoutMs = 45000);
 
 	void search(const QString& query, int maxResults = 25);
 	void resolve(const QString& videoId);
@@ -73,16 +75,33 @@ private Q_SLOTS:
 	void processFinished(int exitCode, QProcess::ExitStatus exitStatus);
 	void processError(QProcess::ProcessError error);
 	void timeout();
+	void probeMetaDataChanged();
+	void probeFinished();
+	void probeTimeout();
 
 private:
-	void start(Operation op, const QStringList& args);
+	void startProcess(Operation op, const QStringList& args);
+	void cleanupProcess();
+	void stopProbe();
 	void cleanup();
+	void startProbe();
+	void finishProbeSuccess();
+	void probeFailed(int status, const QString& detail, bool retryable);
+	void startFallbackResolution();
 	static QString errorText(const QByteArray& stderrData, int exitCode);
 
 private:
 	QProcess* process;
 	QTimer* timeoutTimer;
+	QTimer* probeTimer;
+	QTimer* retryTimer;
+	QNetworkAccessManager* network;
+	QNetworkReply* probeReply;
 	Operation operation;
+	QString videoId;
+	QString mediaUrl;
+	int extractionAttempt;
+	int probeAttempt;
 };
 
 #endif
