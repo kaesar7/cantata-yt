@@ -47,6 +47,7 @@ private Q_SLOTS:
 	void statsUpdated(int songs, quint32 time);
 	void searching();
 	void searchError(const QString& message);
+	void controlActions() override;
 
 private:
 	void doSearch() override;

@@ -57,6 +57,8 @@ public:
 	static QString pseudoUrl(const QString& videoId);
 	static bool isPseudoUrl(const QString& url);
 	static QString videoIdFromPseudoUrl(const QString& url);
+	static bool isValidVideoId(const QString& id);
+	static QString resolveSync(const QString& videoId, QString* errorMessage = nullptr, int timeoutMs = 30000);
 
 	void search(const QString& query, int maxResults = 25);
 	void resolve(const QString& videoId);
@@ -73,7 +75,6 @@ private Q_SLOTS:
 	void timeout();
 
 private:
-	static bool validVideoId(const QString& id);
 	void start(Operation op, const QStringList& args);
 	void cleanup();
 	static QString errorText(const QByteArray& stderrData, int exitCode);

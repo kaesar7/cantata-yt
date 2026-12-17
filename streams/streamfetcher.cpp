@@ -22,6 +22,7 @@
  */
 
 #include "streamfetcher.h"
+#include "http/httpserver.h"
 #include "models/streamsmodel.h"
 #include "mpd-interface/mpdconnection.h"
 #include "mpd-interface/mpdparseutils.h"
@@ -261,7 +262,14 @@ void StreamFetcher::doNext()
 				doNext();
 				return;
 			}
-			DBUG << "resolve youtube" << id;
+			const QByteArray endpoint = HttpServer::self()->encodeYoutubeUrl(id);
+			if (!endpoint.isEmpty()) {
+				DBUG << "use local resolver" << endpoint;
+				done.append(MPDParseUtils::addStreamName(QString::fromUtf8(endpoint), currentName));
+				doNext();
+				return;
+			}
+			DBUG << "local resolver unavailable, resolve youtube directly" << id;
 			youtube->resolve(id);
 			return;
 		}

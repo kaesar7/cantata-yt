@@ -37,7 +37,7 @@ class HttpSocket : public QTcpServer {
 	Q_OBJECT
 
 public:
-	HttpSocket(const QString& iface, quint16 port);
+	HttpSocket(const QString& iface, quint16 port, bool allowFallback = true);
 	~HttpSocket() override {}
 
 	QString configuredInterface() { return cfgInterface; }
@@ -51,6 +51,7 @@ private:
 	bool openPort(quint16 p);
 	bool isCantataStream(const QString& file) const;
 	void sendErrorResponse(QTcpSocket* socket, int code);
+	void handleYoutubeRequest(QTcpSocket* socket, const QString& videoId);
 
 private Q_SLOTS:
 	void handleNewConnection();

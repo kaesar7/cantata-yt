@@ -22,10 +22,13 @@
  */
 
 #include "youtubeservice.h"
+#include "http/httpserver.h"
+#include "mpd-interface/mpdconnection.h"
 #include "mpd-interface/mpdparseutils.h"
 #include "mpd-interface/song.h"
 #include "support/icon.h"
 #include "youtubebackend.h"
+#include <QSet>
 
 static const QLatin1String constName("youtube");
 
@@ -125,7 +128,11 @@ Song& YoutubeService::fixPath(Song& s) const
 	if (streamName.isEmpty()) {
 		streamName = id;
 	}
-	s.file = MPDParseUtils::addStreamName(YoutubeClient::pseudoUrl(id), streamName);
+	const QSet<QString> handlers = MPDConnection::self()->urlHandlers();
+	const bool canResolve = handlers.isEmpty() || handlers.contains(QLatin1String("https"));
+	const QByteArray endpoint = canResolve ? HttpServer::self()->encodeYoutubeUrl(id) : QByteArray();
+	const QString baseUrl = endpoint.isEmpty() ? YoutubeClient::pseudoUrl(id) : QString::fromUtf8(endpoint);
+	s.file = MPDParseUtils::addStreamName(baseUrl, streamName);
 	s.type = Song::Stream;
 	s.setIsFromOnlineService(name());
 	return s;

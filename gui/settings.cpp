@@ -479,6 +479,11 @@ QString Settings::httpInterface()
 	return cfg.get("httpInterface", QString());
 }
 
+bool Settings::youtubeResolver()
+{
+	return cfg.get("youtubeResolver", false);
+}
+
 int Settings::playQueueView()
 {
 	if (version() < CANTATA_MAKE_VERSION(1, 3, 53)) {
@@ -986,6 +991,11 @@ void Settings::saveHttpAllocatedPort(int v)
 void Settings::saveHttpInterface(const QString& v)
 {
 	cfg.set("httpInterface", v);
+}
+
+void Settings::saveYoutubeResolver(bool v)
+{
+	cfg.set("youtubeResolver", v);
 }
 
 void Settings::savePlayQueueView(int v)

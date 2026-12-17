@@ -56,6 +56,7 @@ public:
 	bool isOurs(const QString& url) const;
 	QByteArray encodeUrl(const Song& s);
 	QByteArray encodeUrl(const QString& file);
+	QByteArray encodeYoutubeUrl(const QString& videoId);
 	Song decodeUrl(const QUrl& url) const;
 	Song decodeUrl(const QString& file) const;
 #else
@@ -66,6 +67,7 @@ public:
 	bool isOurs(const QString&) const { return false; }
 	QByteArray encodeUrl(const Song&) { return QByteArray(); }
 	QByteArray encodeUrl(const QString&) { return QByteArray(); }
+	QByteArray encodeYoutubeUrl(const QString&) { return QByteArray(); }
 	Song decodeUrl(const QUrl&) const { return Song(); }
 	Song decodeUrl(const QString&) const { return Song(); }
 #endif
@@ -84,6 +86,7 @@ private Q_SLOTS:
 
 Q_SIGNALS:
 	void terminateSocket();
+	void error(const QString& message);
 
 private:
 	Thread* thread;
@@ -94,6 +97,7 @@ private:
 
 	QString currentIfaceIp;
 	QSet<QString> ipAddresses;
+	bool errorReported;
 #endif
 };
 

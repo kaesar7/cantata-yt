@@ -827,6 +827,9 @@ MainWindow::MainWindow(QWidget* parent)
 	connect(PlayQueueModel::self(), SIGNAL(updateCurrent(Song)), SLOT(updateCurrentSong(Song)));
 	connect(PlayQueueModel::self(), SIGNAL(streamFetchStatus(QString)), playQueue, SLOT(streamFetchStatus(QString)));
 	connect(PlayQueueModel::self(), SIGNAL(error(QString)), SLOT(showError(QString)));
+#ifdef ENABLE_HTTP_SERVER
+	connect(HttpServer::self(), SIGNAL(error(QString)), SLOT(showError(QString)));
+#endif
 	connect(playQueue, SIGNAL(cancelStreamFetch()), PlayQueueModel::self(), SLOT(cancelStreamFetch()));
 	connect(playQueue, SIGNAL(itemsSelected(bool)), SLOT(playQueueItemsSelected(bool)));
 	connect(MPDStatus::self(), SIGNAL(updated()), this, SLOT(updateStatus()));
@@ -1117,9 +1120,9 @@ void MainWindow::mpdConnectionStateChanged(bool connected)
 	partitionsAction->setVisible(connected && MPDConnection::self()->canUsePartitions());
 
 	if (connected) {
-		//if (!messageWidget->showingError()) {
-		messageWidget->hide();
-		//}
+		if (!messageWidget->showingError()) {
+			messageWidget->hide();
+		}
 		if (CS_Connected != connectedState) {
 			emit playListInfo();
 			emit outputs();

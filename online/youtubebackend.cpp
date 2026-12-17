@@ -37,6 +37,27 @@ static const int constMaxResults = 50;
 static const char* constEnvVar = "CANTATA_YTDLP";
 static const QLatin1String constScheme("cantata-stream-youtube");
 
+static QStringList resolveArguments(const QString& videoId)
+{
+	QStringList args;
+	args << QLatin1String("--no-config") << QLatin1String("--no-playlist") << QLatin1String("--no-warnings")
+	     << QLatin1String("--skip-download") << QLatin1String("--format") << QLatin1String("bestaudio/best")
+	     << QLatin1String("--get-url") << QStringLiteral("https://www.youtube.com/watch?v=") + videoId;
+	return args;
+}
+
+static QString extractMediaUrl(const QByteArray& output)
+{
+	for (const QString& line : QString::fromUtf8(output).split(QLatin1Char('\n'))) {
+		const QString url = line.trimmed();
+		const QUrl parsed(url);
+		if (parsed.isValid() && (QLatin1String("http") == parsed.scheme() || QLatin1String("https") == parsed.scheme())) {
+			return url;
+		}
+	}
+	return QString();
+}
+
 YoutubeClient::YoutubeClient(QObject* parent)
 	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), operation(None)
 {
@@ -60,7 +81,7 @@ bool YoutubeClient::isAvailable()
 	return !executable().isEmpty();
 }
 
-bool YoutubeClient::validVideoId(const QString& id)
+bool YoutubeClient::isValidVideoId(const QString& id)
 {
 	static const QRegularExpression regex(QLatin1String("^[A-Za-z0-9_-]{11}$"));
 	return regex.match(id).hasMatch();
@@ -86,7 +107,7 @@ QString YoutubeClient::videoIdFromPseudoUrl(const QString& url)
 	if (id.startsWith(QLatin1Char('/'))) {
 		id.remove(0, 1);
 	}
-	return validVideoId(id) ? id : QString();
+	return isValidVideoId(id) ? id : QString();
 }
 
 void YoutubeClient::search(const QString& query, int maxResults)
@@ -100,16 +121,56 @@ void YoutubeClient::search(const QString& query, int maxResults)
 
 void YoutubeClient::resolve(const QString& videoId)
 {
-	if (!validVideoId(videoId)) {
+	if (!isValidVideoId(videoId)) {
 		cleanup();
 		Q_EMIT error(tr("Invalid YouTube video identifier."));
 		return;
 	}
-	QStringList args;
-	args << QLatin1String("--no-config") << QLatin1String("--no-playlist") << QLatin1String("--no-warnings")
-	     << QLatin1String("--skip-download") << QLatin1String("--format") << QLatin1String("bestaudio/best")
-	     << QLatin1String("--get-url") << QStringLiteral("https://www.youtube.com/watch?v=") + videoId;
-	start(Resolve, args);
+	start(Resolve, resolveArguments(videoId));
+}
+
+QString YoutubeClient::resolveSync(const QString& videoId, QString* errorMessage, int timeoutMs)
+{
+	auto setError = [errorMessage](const QString& message) {
+		if (errorMessage) {
+			*errorMessage = message;
+		}
+	};
+
+	if (!isValidVideoId(videoId)) {
+		setError(tr("Invalid YouTube video identifier."));
+		return QString();
+	}
+
+	const QString exe = executable();
+	if (exe.isEmpty()) {
+		setError(tr("yt-dlp was not found. Install yt-dlp and ensure it is available in PATH."));
+		return QString();
+	}
+
+	QProcess proc;
+	proc.setProcessChannelMode(QProcess::SeparateChannels);
+	proc.start(exe, resolveArguments(videoId));
+	if (!proc.waitForStarted(5000)) {
+		setError(tr("Unable to run yt-dlp: %1").arg(proc.errorString()));
+		return QString();
+	}
+	if (!proc.waitForFinished(timeoutMs)) {
+		proc.kill();
+		proc.waitForFinished(1000);
+		setError(tr("yt-dlp took too long to resolve the stream."));
+		return QString();
+	}
+	if (QProcess::NormalExit != proc.exitStatus() || 0 != proc.exitCode()) {
+		setError(errorText(proc.readAllStandardError(), proc.exitCode()));
+		return QString();
+	}
+
+	const QString url = extractMediaUrl(proc.readAllStandardOutput());
+	if (url.isEmpty()) {
+		setError(tr("yt-dlp did not return a playable stream URL."));
+	}
+	return url;
 }
 
 void YoutubeClient::start(Operation op, const QStringList& args)
@@ -223,7 +284,7 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 			const QJsonObject obj = doc.object();
 			YoutubeResult result;
 			result.id = obj.value(QStringLiteral("id")).toString();
-			if (!validVideoId(result.id) || seen.contains(result.id)) {
+			if (!isValidVideoId(result.id) || seen.contains(result.id)) {
 				continue;
 			}
 			result.title = obj.value(QStringLiteral("title")).toString().trimmed();
@@ -246,13 +307,10 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 	}
 
 	if (Resolve == op) {
-		for (const QString& line : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
-			const QString url = line.trimmed();
-			const QUrl parsed(url);
-			if (parsed.isValid() && (QLatin1String("http") == parsed.scheme() || QLatin1String("https") == parsed.scheme())) {
-				Q_EMIT resolveFinished(url);
-				return;
-			}
+		const QString url = extractMediaUrl(out);
+		if (!url.isEmpty()) {
+			Q_EMIT resolveFinished(url);
+			return;
 		}
 		Q_EMIT error(tr("yt-dlp did not return a playable stream URL."));
 	}

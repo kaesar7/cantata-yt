@@ -22,6 +22,7 @@
  */
 
 #include "youtubewidget.h"
+#include "gui/stdactions.h"
 #include "models/playqueuemodel.h"
 #include "support/squeezedtextlabel.h"
 #include "support/utils.h"
@@ -44,9 +45,11 @@ YoutubeWidget::YoutubeWidget(YoutubeService* s, QWidget* p)
 	connect(srv, SIGNAL(statsUpdated(int, quint32)), SLOT(statsUpdated(int, quint32)));
 	connect(srv, SIGNAL(searching()), SLOT(searching()));
 	connect(srv, SIGNAL(error(QString)), SLOT(searchError(QString)));
+	view->addAction(StdActions::self()->addToStoredPlaylistAction);
 
-	// SinglePageWidget sends additions straight to MPD. YouTube results need to go
-	// through the stream fetcher so the pseudo URLs can be resolved first.
+	// SinglePageWidget sends additions straight to MPD. Keep fallback YouTube
+	// pseudo URLs on the stream-fetcher path so they can be resolved when the
+	// local HTTP resolver is unavailable.
 	disconnect(this, SIGNAL(add(const QStringList&, int, quint8, bool)), MPDConnection::self(), SLOT(add(const QStringList&, int, quint8, bool)));
 	connect(this, SIGNAL(add(const QStringList&, int, quint8, bool)), PlayQueueModel::self(), SLOT(addItems(const QStringList&, int, quint8, bool)));
 	statsLabel->setText(YoutubeClient::isAvailable() ? tr("Search for music on YouTube")
@@ -83,11 +86,22 @@ QList<Song> YoutubeWidget::selectedSongs(bool allowPlaylists) const
 
 void YoutubeWidget::addSelectionToPlaylist(const QString& name, int action, quint8 priority, bool decreasePriority)
 {
-	if (!name.isEmpty()) {
-		view->showMessage(tr("YouTube tracks can only be added to the play queue."), 3000);
+	if (name.isEmpty()) {
+		SinglePageWidget::addSelectionToPlaylist(name, action, priority, decreasePriority);
 		return;
 	}
-	SinglePageWidget::addSelectionToPlaylist(name, action, priority, decreasePriority);
+
+	const QStringList files = selectedFiles(true);
+	for (const QString& file : files) {
+		if (YoutubeClient::isPseudoUrl(file)) {
+			view->showMessage(tr("The YouTube resolver is unavailable, so these tracks cannot be added to a playlist."), 3000);
+			return;
+		}
+	}
+	if (!files.isEmpty()) {
+		emit addSongsToPlaylist(name, files);
+		view->clearSelection();
+	}
 }
 
 void YoutubeWidget::headerClicked(int level)
@@ -110,6 +124,12 @@ void YoutubeWidget::searching()
 void YoutubeWidget::searchError(const QString& message)
 {
 	statsLabel->setText(tr("Search failed: %1").arg(message));
+}
+
+void YoutubeWidget::controlActions()
+{
+	SinglePageWidget::controlActions();
+	StdActions::self()->addToStoredPlaylistAction->setEnabled(!view->selectedIndexes(false).isEmpty());
 }
 
 void YoutubeWidget::doSearch()

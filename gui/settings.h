@@ -91,6 +91,7 @@ public:
 	int prevSeekDuration();
 	int httpAllocatedPort();
 	QString httpInterface();
+	bool youtubeResolver();
 	int playQueueView();
 	bool playQueueAutoExpand();
 	bool playQueueStartClosed();
@@ -199,6 +200,7 @@ public:
 	void savePrevSeekDuration(int v);
 	void saveHttpAllocatedPort(int v);
 	void saveHttpInterface(const QString& v);
+	void saveYoutubeResolver(bool v);
 	void savePlayQueueView(int v);
 	void savePlayQueueAutoExpand(bool v);
 	void savePlayQueueStartClosed(bool v);

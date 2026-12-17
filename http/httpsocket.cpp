@@ -25,6 +25,7 @@
 #include "config.h"
 #include "gui/settings.h"
 #include "httpserver.h"
+#include "online/youtubebackend.h"
 #if defined CDDB_FOUND || defined MusicBrainz5_FOUND
 #include "devices/cdparanoia.h"
 #include "devices/extractjob.h"
@@ -180,10 +181,10 @@ static void getRange(const QStringList& params, qint32& from, qint32& to)
 	}
 }
 
-HttpSocket::HttpSocket(const QString& iface, quint16 port)
+HttpSocket::HttpSocket(const QString& iface, quint16 port, bool allowFallback)
 	: QTcpServer(nullptr), cfgInterface(iface), terminated(false)
 {
-	if (!openPort(port)) {
+	if (!openPort(port) && allowFallback) {
 		openPort(0);
 	}
 
@@ -397,6 +398,10 @@ void HttpSocket::readClient()
 					}
 				}
 			}
+			else if (url.path().startsWith(QLatin1String("/youtube/"))) {
+				handleYoutubeRequest(socket, url.path().mid(9));
+				ok = true;
+			}
 
 			if (!ok) {
 				sendErrorResponse(socket, 404);
@@ -441,6 +446,36 @@ void HttpSocket::sendErrorResponse(QTcpSocket* socket, int code)
 	os << "HTTP/1.0 " << code << " OK\r\n"
 								 "Content-Type: text/html; charset=\"utf-8\"\r\n"
 								 "\r\n";
+}
+
+void HttpSocket::handleYoutubeRequest(QTcpSocket* socket, const QString& videoId)
+{
+	if (!YoutubeClient::isValidVideoId(videoId)) {
+		DBUG << "Invalid YouTube video id" << videoId;
+		sendErrorResponse(socket, 404);
+		return;
+	}
+
+	QString error;
+	const QString mediaUrl = YoutubeClient::resolveSync(videoId, &error);
+	if (mediaUrl.isEmpty() || mediaUrl.contains(QLatin1Char('\r')) || mediaUrl.contains(QLatin1Char('\n'))) {
+		DBUG << "Failed to resolve YouTube video" << videoId << error;
+		sendErrorResponse(socket, 502);
+		return;
+	}
+	if (QTcpSocket::ConnectedState != socket->state()) {
+		DBUG << "Client disconnected before redirect" << videoId;
+		return;
+	}
+
+	DBUG << "redirect" << videoId << "to" << mediaUrl;
+	const QByteArray response = QByteArrayLiteral("HTTP/1.0 302 Found\r\nLocation: ") + mediaUrl.toUtf8()
+	        + QByteArrayLiteral("\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+	socket->write(response);
+	socket->flush();
+	if (QTcpSocket::ConnectedState == socket->state()) {
+		socket->waitForBytesWritten(1000);
+	}
 }
 
 void HttpSocket::cantataStreams(const QStringList& files)

@@ -36,7 +36,7 @@ Cantata is a graphical client for MPD. It contains the following features:
  8. Ability to calculate ReplyGain tags. (if enabled at build-time)
  9. Dynamic playlists.
 10. Online services; Jamendo, Magnatune, Podcasts, and YouTube search/playback
-    (YouTube requires yt-dlp).
+    (YouTube requires yt-dlp and the in-built HTTP server).
 11. Radio stream support - with the ability to search for streams via TuneIn,
     ShoutCast, or IceCast.
 12. USB-Mass-Storage and MTP device support. (if enabled at build-time)
@@ -93,10 +93,15 @@ Cantata may also use the following optional libraries:
 9. libavahi-common / libavahi-client - Avahi support (automatic mpd discovery)
 10. yt-dlp - YouTube search and playback (optional; required for the YouTube
     source). Must be installed and available in PATH; alternatively set
-    CANTATA_YTDLP to the full path of the executable. YouTube playback also
-    requires MPD to support HTTPS URLs and the audio format returned by
-    yt-dlp. Resolved YouTube media URLs are time-limited, so queued tracks may
-    need to be added again after a few hours.
+    CANTATA_YTDLP to the full path of the executable. YouTube tracks are queued
+    and saved as http://<cantata-host>:<port>/youtube/<video-id> URLs. Cantata
+    resolves these to fresh media URLs when MPD starts or seeks them, so the
+    in-built HTTP server (ENABLE_HTTP_SERVER) must be running and reachable
+    from MPD; its port is kept stable after first use. MPD must support HTTPS
+    URLs and the audio format returned by yt-dlp. The URL also contains the
+    Cantata host address, so changing that address can invalidate previously
+    saved links. If the resolver is unavailable, tracks fall back to direct
+    media URLs, which are time-limited.
 
 
 3. Building

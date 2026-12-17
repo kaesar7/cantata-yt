@@ -22,7 +22,7 @@ A graphical (Qt6) client for MPD, supporting the following features:
   9. Dynamic playlists.
  10. Smart Playlists.
  11. Online services; Jamendo, Magnatune, SoundCloud, and Podcasts.
- 12. YouTube search and playback via yt-dlp (optional; yt-dlp must be installed).
+ 12. YouTube search and playback via yt-dlp and Cantata's local HTTP resolver (optional; yt-dlp must be installed).
  13. Radio stream support - with the ability to search for streams via TuneIn, ShoutCast, or Dirble.
  14. USB-Mass-Storage and MTP device support. (Linux only, and if relevant libraries installed)
  15. Audio CD ripping and playback. (Linux only, and if relevant libraries installed)

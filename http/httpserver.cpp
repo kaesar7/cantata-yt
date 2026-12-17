@@ -28,6 +28,7 @@
 #endif
 #include "gui/settings.h"
 #include "mpd-interface/mpdconnection.h"
+#include "online/youtubebackend.h"
 #include "support/globalstatic.h"
 #include "support/thread.h"
 #include <QFile>
@@ -61,7 +62,7 @@ GLOBAL_STATIC(HttpServer, instance)
 
 #ifdef ENABLE_HTTP_SERVER
 HttpServer::HttpServer()
-	: QObject(nullptr), thread(nullptr), socket(nullptr), closeTimer(nullptr)
+	: QObject(nullptr), thread(nullptr), socket(nullptr), closeTimer(nullptr), errorReported(false)
 {
 	connect(MPDConnection::self(), SIGNAL(cantataStreams(QList<Song>, bool)), this, SLOT(cantataStreams(QList<Song>, bool)));
 	connect(MPDConnection::self(), SIGNAL(cantataStreams(QStringList)), this, SLOT(cantataStreams(QStringList)));
@@ -89,11 +90,28 @@ bool HttpServer::start()
 
 	DBUG << "open new socket";
 	quint16 prevPort = Settings::self()->httpAllocatedPort();
+	const bool pinPort = Settings::self()->youtubeResolver() && prevPort > 0;
+	HttpSocket* newSocket = new HttpSocket(Settings::self()->httpInterface(), prevPort, !pinPort);
+	if (!newSocket->isListening()) {
+		DBUG << "failed to listen on port" << prevPort;
+		delete newSocket;
+		if (!errorReported) {
+			errorReported = true;
+			const QString message = prevPort > 0
+					? tr("Unable to start Cantata's local HTTP server on port %1. It is required for local file playback and saved YouTube links.").arg(prevPort)
+					: tr("Unable to start Cantata's local HTTP server. It is required for local file playback and saved YouTube links.");
+			// Startup can reach this before the main window has finished connecting
+			// its error handler, so report the failure from the event loop.
+			QTimer::singleShot(0, this, [this, message]() { Q_EMIT error(message); });
+		}
+		return false;
+	}
+	errorReported = false;
 	bool newThread = nullptr == thread;
 	if (newThread) {
 		thread = new Thread("HttpServer");
 	}
-	socket = new HttpSocket(Settings::self()->httpInterface(), prevPort);
+	socket = newSocket;
 	socket->mpdAddress(MPDConnection::self()->ipAddress());
 	connect(this, SIGNAL(terminateSocket()), socket, SLOT(terminate()), Qt::QueuedConnection);
 	if (socket->serverPort() != prevPort) {
@@ -126,7 +144,7 @@ void HttpServer::readConfig()
 
 	bool wasStarted = nullptr != socket;
 	stop();
-	if (wasStarted) {
+	if (wasStarted || Settings::self()->youtubeResolver()) {
 		start();
 	}
 }
@@ -147,13 +165,21 @@ bool HttpServer::isOurs(const QString& url) const
 		return false;
 	}
 
+	bool sameServer = false;
 	for (const QString& ip : ipAddresses) {
 		if (url.startsWith(serverUrl(ip, socket->serverPort()))) {
-			return true;
+			sameServer = true;
+			break;
 		}
 	}
 
-	return false;
+	if (!sameServer) {
+		return false;
+	}
+
+	const QUrl parsed(url);
+	const QUrlQuery query(parsed);
+	return query.hasQueryItem("cantata") && query.queryItemValue("cantata") == QLatin1String("song");
 }
 
 QByteArray HttpServer::encodeUrl(const Song& s)
@@ -242,6 +268,33 @@ QByteArray HttpServer::encodeUrl(const QString& file)
 	return /*s.isEmpty() ? QByteArray() :*/ encodeUrl(s);
 }
 
+QByteArray HttpServer::encodeYoutubeUrl(const QString& videoId)
+{
+	if (!YoutubeClient::isValidVideoId(videoId) || currentIfaceIp.isEmpty()) {
+		return QByteArray();
+	}
+
+	if (!start()) {
+		return QByteArray();
+	}
+
+	if (!Settings::self()->youtubeResolver()) {
+		Settings::self()->saveYoutubeResolver(true);
+		Settings::self()->save();
+	}
+	if (closeTimer) {
+		closeTimer->stop();
+	}
+
+	QUrl url;
+	url.setScheme("http");
+	url.setHost(currentIfaceIp);
+	url.setPort(socket->serverPort());
+	url.setPath(QLatin1String("/youtube/") + videoId);
+	DBUG << "encoded as" << url.toString();
+	return url.toEncoded();
+}
+
 Song HttpServer::decodeUrl(const QString& url) const
 {
 	return decodeUrl(QUrl(url));
@@ -308,6 +361,13 @@ Song HttpServer::decodeUrl(const QUrl& url) const
 
 void HttpServer::startCloseTimer()
 {
+	if (Settings::self()->youtubeResolver()) {
+		if (closeTimer) {
+			closeTimer->stop();
+		}
+		return;
+	}
+
 	if (!closeTimer) {
 		closeTimer = new QTimer(this);
 		closeTimer->setSingleShot(true);
