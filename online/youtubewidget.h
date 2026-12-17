@@ -28,6 +28,7 @@
 
 class YoutubeService;
 class SqueezedTextLabel;
+class QEvent;
 
 class YoutubeWidget : public SinglePageWidget {
 	Q_OBJECT
@@ -42,19 +43,25 @@ public:
 	void setView(int) override {}
 	void showEvent(QShowEvent* e) override;
 
+protected:
+	bool eventFilter(QObject* obj, QEvent* event) override;
+
 private Q_SLOTS:
 	void headerClicked(int level);
 	void statsUpdated(int songs, quint32 time);
 	void searching();
+	void loadingMore();
 	void searchError(const QString& message);
 	void controlActions() override;
 
 private:
 	void doSearch() override;
+	void checkScrollEnd();
 
 private:
 	YoutubeService* srv;
 	SqueezedTextLabel* statsLabel;
+	bool loadingMoreActive;
 };
 
 #endif

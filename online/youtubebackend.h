@@ -61,13 +61,16 @@ public:
 	static QString videoIdFromPseudoUrl(const QString& url);
 	static bool isValidVideoId(const QString& id);
 	static QString resolveSync(const QString& videoId, QString* errorMessage = nullptr, int timeoutMs = 45000);
+	static constexpr int constSearchPageSize = 25;
 
-	void search(const QString& query, int maxResults = 25);
+	// offset is the number of search results to skip.
+	void search(const QString& query, int maxResults = constSearchPageSize, int offset = 0);
 	void resolve(const QString& videoId);
 	void cancel();
 
 Q_SIGNALS:
-	void searchFinished(const QList<YoutubeResult>& results);
+	// hasMore is true if the page was full and further results may exist.
+	void searchFinished(const QList<YoutubeResult>& results, bool hasMore);
 	void resolveFinished(const QString& url);
 	void error(const QString& message);
 
@@ -100,6 +103,7 @@ private:
 	Operation operation;
 	QString videoId;
 	QString mediaUrl;
+	int searchRequested;
 	int extractionAttempt;
 	int probeAttempt;
 };

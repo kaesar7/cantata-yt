@@ -26,6 +26,7 @@
 
 #include "onlinesearchservice.h"
 #include "youtubebackend.h"
+#include <QSet>
 
 class YoutubeService : public OnlineSearchService {
 	Q_OBJECT
@@ -39,19 +40,31 @@ public:
 	QString descr() const override;
 	void search(const QString& key, const QString& value) override;
 	void cancel() override;
+	bool canLoadMore() const;
+	void loadMore();
 
 Q_SIGNALS:
 	void error(const QString& message);
+	void loadingMore();
 
 private Q_SLOTS:
-	void searchFinished(const QList<YoutubeResult>& results);
+	void searchFinished(const QList<YoutubeResult>& results, bool hasMore);
 	void searchFailed(const QString& message);
 
 private:
+	void bufferResults(const QList<YoutubeResult>& results);
+	QList<Song> toSongs(const QList<YoutubeResult>& results) const;
+	void finishPage(bool initial);
 	Song& fixPath(Song& s) const override;
 
 private:
 	YoutubeClient* client;
+	QSet<QString> seenIds;
+	QList<YoutubeResult> pendingResults;
+	int nextOffset;
+	bool loading;
+	bool fetchingMore;
+	bool moreAvailable;
 };
 
 #endif

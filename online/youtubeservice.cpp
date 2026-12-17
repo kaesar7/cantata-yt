@@ -33,7 +33,7 @@
 static const QLatin1String constName("youtube");
 
 YoutubeService::YoutubeService(QObject* p)
-	: OnlineSearchService(p), client(new YoutubeClient(this))
+	: OnlineSearchService(p), client(new YoutubeClient(this)), nextOffset(0), loading(false), fetchingMore(false), moreAvailable(false)
 {
 	icn = Icon::fa(fa::fa_brands, fa::fa_youtube);
 	connect(client, &YoutubeClient::searchFinished, this, &YoutubeService::searchFinished);
@@ -69,6 +69,11 @@ void YoutubeService::search(const QString& key, const QString& value)
 
 	cancel();
 	clear();
+	nextOffset = 0;
+	moreAvailable = false;
+	fetchingMore = false;
+	pendingResults.clear();
+	seenIds.clear();
 	currentKey = key;
 	currentValue = query;
 
@@ -79,12 +84,16 @@ void YoutubeService::search(const QString& key, const QString& value)
 	emit searching();
 	if (!YoutubeClient::isAvailable()) {
 		currentValue.clear();
+		moreAvailable = false;
+		pendingResults.clear();
+		seenIds.clear();
 		results(QList<Song>());
 		emit error(tr("yt-dlp was not found. Install yt-dlp and ensure it is available in PATH."));
 		return;
 	}
 
-	client->search(currentValue);
+	loading = true;
+	client->search(currentValue, YoutubeClient::constSearchPageSize, 0);
 }
 
 void YoutubeService::cancel()
@@ -92,9 +101,42 @@ void YoutubeService::cancel()
 	if (client) {
 		client->cancel();
 	}
+	loading = false;
+	fetchingMore = false;
 }
 
-void YoutubeService::searchFinished(const QList<YoutubeResult>& results)
+bool YoutubeService::canLoadMore() const
+{
+	return !currentValue.isEmpty() && !loading && (moreAvailable || !pendingResults.isEmpty());
+}
+
+void YoutubeService::loadMore()
+{
+	if (!canLoadMore()) {
+		return;
+	}
+	loading = true;
+	fetchingMore = true;
+	emit loadingMore();
+	if (pendingResults.count() >= YoutubeClient::constSearchPageSize || !moreAvailable) {
+		finishPage(false);
+		return;
+	}
+	client->search(currentValue, YoutubeClient::constSearchPageSize, nextOffset);
+}
+
+void YoutubeService::bufferResults(const QList<YoutubeResult>& results)
+{
+	for (const YoutubeResult& result : results) {
+		if (seenIds.contains(result.id)) {
+			continue;
+		}
+		seenIds.insert(result.id);
+		pendingResults.append(result);
+	}
+}
+
+QList<Song> YoutubeService::toSongs(const QList<YoutubeResult>& results) const
 {
 	QList<Song> songs;
 	songs.reserve(results.count());
@@ -108,12 +150,54 @@ void YoutubeService::searchFinished(const QList<YoutubeResult>& results)
 		song.type = Song::Stream;
 		songs.append(song);
 	}
-	this->results(songs);
+	return songs;
+}
+
+void YoutubeService::finishPage(bool initial)
+{
+	const int count = qMin(YoutubeClient::constSearchPageSize, pendingResults.count());
+	const QList<YoutubeResult> page = pendingResults.mid(0, count);
+	pendingResults.erase(pendingResults.begin(), pendingResults.begin() + count);
+	const QList<Song> songs = toSongs(page);
+	if (initial) {
+		this->results(songs);
+	}
+	else {
+		appendResults(songs);
+	}
+	loading = false;
+	fetchingMore = false;
+}
+
+void YoutubeService::searchFinished(const QList<YoutubeResult>& results, bool hasMore)
+{
+	bufferResults(results);
+	nextOffset += YoutubeClient::constSearchPageSize;
+	moreAvailable = hasMore;
+	if (pendingResults.count() < YoutubeClient::constSearchPageSize && moreAvailable) {
+		// Results can shift between requests, so skip duplicates and keep
+		// fetching until a full page is available or the search is exhausted.
+		client->search(currentValue, YoutubeClient::constSearchPageSize, nextOffset);
+		return;
+	}
+	finishPage(!fetchingMore);
 }
 
 void YoutubeService::searchFailed(const QString& message)
 {
+	const bool append = fetchingMore;
+	loading = false;
+	fetchingMore = false;
+	if (append) {
+		// Keep the results already loaded so the user can retry by scrolling again.
+		emit error(message);
+		return;
+	}
 	currentValue.clear();
+	moreAvailable = false;
+	nextOffset = 0;
+	pendingResults.clear();
+	seenIds.clear();
 	results(QList<Song>());
 	emit error(message);
 }

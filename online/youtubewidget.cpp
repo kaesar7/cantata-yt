@@ -29,10 +29,12 @@
 #include "widgets/itemview.h"
 #include "youtubebackend.h"
 #include "youtubeservice.h"
+#include <QScrollBar>
 #include <QSizePolicy>
+#include <QWheelEvent>
 
 YoutubeWidget::YoutubeWidget(YoutubeService* s, QWidget* p)
-	: SinglePageWidget(p), srv(s)
+	: SinglePageWidget(p), srv(s), loadingMoreActive(false)
 {
 	statsLabel = new SqueezedTextLabel(this);
 	view->setModel(srv);
@@ -44,7 +46,11 @@ YoutubeWidget::YoutubeWidget(YoutubeService* s, QWidget* p)
 	connect(view, SIGNAL(headerClicked(int)), SLOT(headerClicked(int)));
 	connect(srv, SIGNAL(statsUpdated(int, quint32)), SLOT(statsUpdated(int, quint32)));
 	connect(srv, SIGNAL(searching()), SLOT(searching()));
+	connect(srv, SIGNAL(loadingMore()), SLOT(loadingMore()));
 	connect(srv, SIGNAL(error(QString)), SLOT(searchError(QString)));
+	QAbstractItemView* itemView = view->view();
+	connect(itemView->verticalScrollBar(), &QScrollBar::valueChanged, this, &YoutubeWidget::checkScrollEnd);
+	itemView->viewport()->installEventFilter(this);
 	view->addAction(StdActions::self()->addToStoredPlaylistAction);
 
 	// SinglePageWidget sends additions straight to MPD. Keep fallback YouTube
@@ -113,17 +119,51 @@ void YoutubeWidget::headerClicked(int level)
 
 void YoutubeWidget::statsUpdated(int songs, quint32 time)
 {
+	loadingMoreActive = false;
 	statsLabel->setText(0 == songs ? tr("No tracks found.") : tr("%n Tracks (%1)", "", songs).arg(Utils::formatDuration(time)));
 }
 
 void YoutubeWidget::searching()
 {
+	loadingMoreActive = false;
 	statsLabel->setText(tr("Searching..."));
+}
+
+void YoutubeWidget::loadingMore()
+{
+	loadingMoreActive = true;
+	statsLabel->setText(tr("Loading more..."));
 }
 
 void YoutubeWidget::searchError(const QString& message)
 {
-	statsLabel->setText(tr("Search failed: %1").arg(message));
+	statsLabel->setText(loadingMoreActive ? tr("Failed to load more results: %1").arg(message) : tr("Search failed: %1").arg(message));
+	loadingMoreActive = false;
+}
+
+void YoutubeWidget::checkScrollEnd()
+{
+	if (!srv->canLoadMore()) {
+		return;
+	}
+	QScrollBar* scrollBar = view->view()->verticalScrollBar();
+	if (scrollBar->maximum() > 0 && scrollBar->value() >= scrollBar->maximum()) {
+		srv->loadMore();
+	}
+}
+
+bool YoutubeWidget::eventFilter(QObject* obj, QEvent* event)
+{
+	if (QEvent::Wheel == event->type() && view && obj == view->view()->viewport()) {
+		const QWheelEvent* wheelEvent = static_cast<QWheelEvent*>(event);
+		if (wheelEvent->angleDelta().y() < 0 && srv->canLoadMore()) {
+			QScrollBar* scrollBar = view->view()->verticalScrollBar();
+			if (scrollBar->value() >= scrollBar->maximum()) {
+				srv->loadMore();
+			}
+		}
+	}
+	return SinglePageWidget::eventFilter(obj, event);
 }
 
 void YoutubeWidget::controlActions()

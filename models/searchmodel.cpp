@@ -334,4 +334,20 @@ void SearchModel::results(const QList<Song>& songs)
 	emit searched();
 }
 
+void SearchModel::appendResults(const QList<Song>& songs)
+{
+	if (!songs.isEmpty()) {
+		beginInsertRows(QModelIndex(), songList.count(), songList.count() + songs.count() - 1);
+		songList.append(songs);
+		endInsertRows();
+	}
+	quint32 time = 0;
+	for (const Song& s : songList) {
+		time += s.time;
+	}
+
+	emit statsUpdated(songList.size(), time);
+	emit searched();
+}
+
 #include "moc_searchmodel.cpp"

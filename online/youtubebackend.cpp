@@ -113,7 +113,7 @@ static bool isRetryableProbeFailure(int status)
 
 YoutubeClient::YoutubeClient(QObject* parent)
 	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), probeTimer(new QTimer(this)), retryTimer(new QTimer(this)), network(nullptr), probeReply(nullptr),
-	  operation(None), extractionAttempt(0), probeAttempt(0)
+	  operation(None), searchRequested(0), extractionAttempt(0), probeAttempt(0)
 {
 	timeoutTimer->setSingleShot(true);
 	connect(timeoutTimer, &QTimer::timeout, this, &YoutubeClient::timeout);
@@ -168,13 +168,19 @@ QString YoutubeClient::videoIdFromPseudoUrl(const QString& url)
 	return isValidVideoId(id) ? id : QString();
 }
 
-void YoutubeClient::search(const QString& query, int maxResults)
+void YoutubeClient::search(const QString& query, int maxResults, int offset)
 {
 	cancel();
+	const int count = qBound(1, maxResults, constMaxResults);
+	const int start = qMax(0, offset);
 	QStringList args;
 	args << QLatin1String("--no-config") << QLatin1String("--flat-playlist") << QLatin1String("--dump-json")
 	     << QLatin1String("--skip-download") << QLatin1String("--no-warnings");
-	args << QStringLiteral("ytsearch%1:%2").arg(qBound(1, maxResults, constMaxResults)).arg(query);
+	if (start > 0) {
+		args << QLatin1String("--playlist-items") << QStringLiteral("%1-%2").arg(start + 1).arg(start + count);
+	}
+	args << QStringLiteral("ytsearch%1:%2").arg(start + count).arg(query);
+	searchRequested = count;
 	startProcess(Search, args);
 }
 
@@ -310,6 +316,7 @@ void YoutubeClient::cleanup()
 	operation = None;
 	videoId.clear();
 	mediaUrl.clear();
+	searchRequested = 0;
 	extractionAttempt = 0;
 	probeAttempt = 0;
 }
@@ -476,6 +483,7 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 	const QByteArray out = p->readAllStandardOutput();
 	const QByteArray err = p->readAllStandardError();
 	const Operation op = operation;
+	const int searchCount = searchRequested;
 	cleanupProcess();
 
 	if (QProcess::NormalExit != exitStatus || 0 != exitCode) {
@@ -488,12 +496,14 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 		cleanup();
 		QList<YoutubeResult> results;
 		QSet<QString> seen;
+		int returned = 0;
 		for (const QString& line : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
 			QJsonParseError parseError;
 			const QJsonDocument doc = QJsonDocument::fromJson(line.trimmed().toUtf8(), &parseError);
 			if (QJsonParseError::NoError != parseError.error || !doc.isObject()) {
 				continue;
 			}
+			++returned;
 			const QJsonObject obj = doc.object();
 			YoutubeResult result;
 			result.id = obj.value(QStringLiteral("id")).toString();
@@ -515,7 +525,7 @@ void YoutubeClient::processFinished(int exitCode, QProcess::ExitStatus exitStatu
 			seen.insert(result.id);
 			results.append(result);
 		}
-		Q_EMIT searchFinished(results);
+		Q_EMIT searchFinished(results, searchCount > 0 && returned >= searchCount);
 		return;
 	}
 
