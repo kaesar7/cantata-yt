@@ -47,6 +47,10 @@ public Q_SLOTS:
 	void terminate();
 	void mpdAddress(const QString& a);
 
+Q_SIGNALS:
+	void youtubeResolveStarted(const QString& videoId);
+	void youtubeResolveFinished(const QString& videoId);
+
 private:
 	bool openPort(quint16 p);
 	bool isCantataStream(const QString& file) const;

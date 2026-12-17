@@ -120,6 +120,8 @@ void YoutubeWidget::headerClicked(int level)
 void YoutubeWidget::statsUpdated(int songs, quint32 time)
 {
 	loadingMoreActive = false;
+	view->hideSpinner();
+	view->showMessage(QString(), 0);
 	statsLabel->setText(0 == songs ? tr("No tracks found.") : tr("%n Tracks (%1)", "", songs).arg(Utils::formatDuration(time)));
 }
 
@@ -127,18 +129,26 @@ void YoutubeWidget::searching()
 {
 	loadingMoreActive = false;
 	statsLabel->setText(tr("Searching..."));
+	view->showSpinner();
+	const QString query = view->searchText().trimmed();
+	view->showMessage(query.isEmpty() ? tr("Searching...") : tr("Searching for %1").arg(query), -1);
 }
 
 void YoutubeWidget::loadingMore()
 {
 	loadingMoreActive = true;
 	statsLabel->setText(tr("Loading more..."));
+	view->showSpinner();
+	view->showMessage(tr("Loading more results..."), -1);
 }
 
 void YoutubeWidget::searchError(const QString& message)
 {
-	statsLabel->setText(loadingMoreActive ? tr("Failed to load more results: %1").arg(message) : tr("Search failed: %1").arg(message));
+	const QString msg = loadingMoreActive ? tr("Failed to load more results: %1").arg(message) : tr("Search failed: %1").arg(message);
 	loadingMoreActive = false;
+	statsLabel->setText(msg);
+	view->hideSpinner();
+	view->showMessage(msg, -1);
 }
 
 void YoutubeWidget::checkScrollEnd()

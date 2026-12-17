@@ -116,6 +116,8 @@ public Q_SLOTS:
 	void hideSpinner();
 	void setImage(const QImage& img);
 	void streamFetchStatus(const QString& msg);
+	void youtubeResolveStarted(const QString& msg);
+	void youtubeResolveFinished();
 	void searchActive(bool a);
 
 Q_SIGNALS:
@@ -126,6 +128,9 @@ Q_SIGNALS:
 
 private:
 	void drawBackdrop(QWidget* widget, const QSize& size);
+	void ensureMessageOverlay();
+	void updateMessageOverlay();
+	void updateSpinner();
 
 private:
 	Action* removeFromAction;
@@ -134,6 +139,10 @@ private:
 	PlayQueueTreeView* treeView;
 	Spinner* spinner;
 	MessageOverlay* msgOverlay;
+	bool streamFetching;
+	int youtubeResolveCount;
+	QString streamFetchMessage;
+	QString youtubeResolveMessage;
 
 	BackgroundImage backgroundImageType;
 	QPropertyAnimation animator;

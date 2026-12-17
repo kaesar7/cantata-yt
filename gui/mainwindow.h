@@ -264,6 +264,7 @@ private:
 	void readSettings();
 	void appendToPlayQueue(int action, quint8 priority = 0, bool decreasePriority = false);
 	bool currentIsStream() const { return PlayQueueModel::self()->rowCount() && -1 != current.id && current.isStream(); }
+	QString youtubeVideoName(const QString& videoId) const;
 	void updateWindowTitle();
 	void showTab(int page) { tabWidget->setCurrentIndex(page); }
 	void updateNextTrack(int nextTrackId);

@@ -829,6 +829,11 @@ MainWindow::MainWindow(QWidget* parent)
 	connect(PlayQueueModel::self(), SIGNAL(error(QString)), SLOT(showError(QString)));
 #ifdef ENABLE_HTTP_SERVER
 	connect(HttpServer::self(), SIGNAL(error(QString)), SLOT(showError(QString)));
+	connect(HttpServer::self(), &HttpServer::youtubeResolveStarted, this, [this](const QString& videoId) {
+		const QString name = youtubeVideoName(videoId);
+		playQueue->youtubeResolveStarted(name.isEmpty() ? tr("Loading YouTube video %1").arg(videoId) : tr("Loading %1").arg(name));
+	});
+	connect(HttpServer::self(), &HttpServer::youtubeResolveFinished, playQueue, &PlayQueueView::youtubeResolveFinished);
 #endif
 	connect(playQueue, SIGNAL(cancelStreamFetch()), PlayQueueModel::self(), SLOT(cancelStreamFetch()));
 	connect(playQueue, SIGNAL(itemsSelected(bool)), SLOT(playQueueItemsSelected(bool)));
@@ -1962,6 +1967,31 @@ void MainWindow::updateWindowTitle()
 	                       : !partition.isEmpty()
 	                       ? tr("Cantata [%1]").arg(partition)
 	                       : "Cantata");
+}
+
+QString MainWindow::youtubeVideoName(const QString& videoId) const
+{
+	const QString marker = QLatin1String("/youtube/") + videoId;
+	PlayQueueModel* queue = PlayQueueModel::self();
+	for (int row = 0; row < queue->rowCount(); ++row) {
+		const Song song = queue->getSongByRow(row);
+		if (!song.file.contains(marker)) {
+			continue;
+		}
+		if (!song.name().isEmpty()) {
+			return song.name();
+		}
+		if (!song.artist.isEmpty() && !song.title.isEmpty()) {
+			return song.artist + Song::constSep + song.title;
+		}
+		if (!song.title.isEmpty()) {
+			return song.title;
+		}
+		if (!song.artist.isEmpty()) {
+			return song.artist;
+		}
+	}
+	return QString();
 }
 
 void MainWindow::updateCurrentSong(Song song, bool wasEmpty)

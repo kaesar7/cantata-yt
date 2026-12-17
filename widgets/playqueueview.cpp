@@ -96,7 +96,7 @@ void PlayQueueGroupedView::paintEvent(QPaintEvent* e)
 }
 
 PlayQueueView::PlayQueueView(QWidget* parent)
-	: QStackedWidget(parent), mode(ItemView::Mode_Count), groupedView(nullptr), treeView(nullptr), spinner(nullptr), msgOverlay(nullptr), backgroundImageType(BI_None), fadeValue(1.0), backgroundOpacity(15), backgroundBlur(0)
+	: QStackedWidget(parent), mode(ItemView::Mode_Count), groupedView(nullptr), treeView(nullptr), spinner(nullptr), msgOverlay(nullptr), streamFetching(false), youtubeResolveCount(0), backgroundImageType(BI_None), fadeValue(1.0), backgroundOpacity(15), backgroundBlur(0)
 {
 	removeFromAction = new Action(Icons::self()->removeIcon, tr("Remove"), this);
 	setMode(ItemView::Mode_GroupedTree);
@@ -368,16 +368,28 @@ QList<Song> PlayQueueView::selectedSongs() const
 
 void PlayQueueView::showSpinner()
 {
-	if (!spinner) {
-		spinner = new Spinner(this);
-	}
-	spinner->setWidget(view());
-	spinner->start();
+	streamFetching = true;
+	updateSpinner();
 }
 
 void PlayQueueView::hideSpinner()
 {
-	if (spinner) {
+	streamFetching = false;
+	updateSpinner();
+}
+
+void PlayQueueView::updateSpinner()
+{
+	if (streamFetching || youtubeResolveCount > 0) {
+		if (!spinner) {
+			spinner = new Spinner(this);
+		}
+		spinner->setWidget(view());
+		if (!spinner->isActive()) {
+			spinner->start();
+		}
+	}
+	else if (spinner) {
 		spinner->stop();
 	}
 }
@@ -456,13 +468,46 @@ void PlayQueueView::setImage(const QImage& img)
 
 void PlayQueueView::streamFetchStatus(const QString& msg)
 {
+	streamFetchMessage = msg;
+	updateMessageOverlay();
+}
+
+void PlayQueueView::youtubeResolveStarted(const QString& msg)
+{
+	++youtubeResolveCount;
+	youtubeResolveMessage = msg;
+	updateMessageOverlay();
+	updateSpinner();
+}
+
+void PlayQueueView::youtubeResolveFinished()
+{
+	if (youtubeResolveCount > 0 && 0 == --youtubeResolveCount) {
+		youtubeResolveMessage.clear();
+	}
+	updateMessageOverlay();
+	updateSpinner();
+}
+
+void PlayQueueView::ensureMessageOverlay()
+{
 	if (!msgOverlay) {
 		msgOverlay = new MessageOverlay(this);
 		msgOverlay->setWidget(view());
 		connect(msgOverlay, SIGNAL(cancel()), SIGNAL(cancelStreamFetch()));
 		connect(msgOverlay, SIGNAL(cancel()), SLOT(hideSpinner()));
 	}
-	msgOverlay->setText(msg);
+}
+
+void PlayQueueView::updateMessageOverlay()
+{
+	const bool showStreamFetch = !streamFetchMessage.isEmpty();
+	const QString msg = showStreamFetch ? streamFetchMessage : (youtubeResolveCount > 0 ? youtubeResolveMessage : QString());
+	if (msg.isEmpty() && !msgOverlay) {
+		return;
+	}
+	ensureMessageOverlay();
+	msgOverlay->setText(msg, msg.isEmpty() ? 0 : -1, showStreamFetch);
 }
 
 void PlayQueueView::searchActive(bool a)

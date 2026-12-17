@@ -113,6 +113,8 @@ bool HttpServer::start()
 	}
 	socket = newSocket;
 	socket->mpdAddress(MPDConnection::self()->ipAddress());
+	connect(newSocket, &HttpSocket::youtubeResolveStarted, this, &HttpServer::youtubeResolveStarted);
+	connect(newSocket, &HttpSocket::youtubeResolveFinished, this, &HttpServer::youtubeResolveFinished);
 	connect(this, SIGNAL(terminateSocket()), socket, SLOT(terminate()), Qt::QueuedConnection);
 	if (socket->serverPort() != prevPort) {
 		Settings::self()->saveHttpAllocatedPort(socket->serverPort());

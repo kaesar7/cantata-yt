@@ -87,6 +87,8 @@ private Q_SLOTS:
 Q_SIGNALS:
 	void terminateSocket();
 	void error(const QString& message);
+	void youtubeResolveStarted(const QString& videoId);
+	void youtubeResolveFinished(const QString& videoId);
 
 private:
 	Thread* thread;

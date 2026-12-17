@@ -456,8 +456,10 @@ void HttpSocket::handleYoutubeRequest(QTcpSocket* socket, const QString& videoId
 		return;
 	}
 
+	Q_EMIT youtubeResolveStarted(videoId);
 	QString error;
 	const QString mediaUrl = YoutubeClient::resolveSync(videoId, &error);
+	Q_EMIT youtubeResolveFinished(videoId);
 	if (mediaUrl.isEmpty() || mediaUrl.contains(QLatin1Char('\r')) || mediaUrl.contains(QLatin1Char('\n'))) {
 		DBUG << "Failed to resolve YouTube video" << videoId << error;
 		sendErrorResponse(socket, 502);

@@ -63,6 +63,8 @@ void MessageOverlay::setWidget(QWidget* widget)
 void MessageOverlay::setText(const QString& txt, int timeout, bool allowCancel)
 {
 	if (txt == text) {
+		cancelButton->setVisible(allowCancel);
+		setAttribute(Qt::WA_TransparentForMouseEvents, !allowCancel);
 		return;
 	}
 
