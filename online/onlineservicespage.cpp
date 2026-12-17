@@ -32,11 +32,17 @@
 #include "podcastwidget.h"
 #include "streams/streamspage.h"
 #include "support/configuration.h"
+#include "youtubeservice.h"
+#include "youtubewidget.h"
 
 OnlineServicesPage::OnlineServicesPage(QWidget* p)
 	: MultiPageWidget(p)
 {
 	addPage(StreamsModel::self()->name(), StreamsModel::self()->icon(), StreamsModel::self()->title(), StreamsModel::self()->descr(), new StreamsPage(this));
+
+	YoutubeService* youtube = new YoutubeService(this);
+	addPage(youtube->name(), youtube->icon(), youtube->title(), youtube->descr(), new YoutubeWidget(youtube, this));
+	connect(youtube, SIGNAL(error(QString)), this, SIGNAL(error(QString)));
 
 	// Start hide service
 	//	JamendoService* jamendo = new JamendoService(this);

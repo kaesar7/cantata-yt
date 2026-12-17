@@ -524,6 +524,9 @@ target_sources(
         #online/soundcloudservice.cpp
         online/onlinesearchwidget.cpp
         online/podcastservice.cpp
+        online/youtubebackend.cpp
+        online/youtubeservice.cpp
+        online/youtubewidget.cpp
         online/rssparser.cpp
         online/opmlparser.cpp
         online/podcastsearchdialog.cpp

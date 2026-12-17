@@ -30,6 +30,7 @@
 #include <QStringList>
 
 class NetworkJob;
+class YoutubeClient;
 
 class StreamFetcher : public QObject {
 	Q_OBJECT
@@ -51,10 +52,14 @@ public Q_SLOTS:
 Q_SIGNALS:
 	void result(const QStringList& items, int insertRow, int action, quint8 priority, bool decreasePriority);
 	void status(const QString& msg);
+	void error(const QString& msg);
+	void finished();
 
 private Q_SLOTS:
 	void dataReady();
 	void jobFinished();
+	void youtubeResolved(const QString& url);
+	void youtubeError(const QString& message);
 
 private:
 	void jobFinished(NetworkJob* reply);
@@ -72,6 +77,7 @@ private:
 	bool decreasePriority;
 	int redirects;
 	QByteArray data;
+	YoutubeClient* youtube;
 };
 
 #endif

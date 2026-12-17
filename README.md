@@ -22,13 +22,14 @@ A graphical (Qt6) client for MPD, supporting the following features:
   9. Dynamic playlists.
  10. Smart Playlists.
  11. Online services; Jamendo, Magnatune, SoundCloud, and Podcasts.
- 12. Radio stream support - with the ability to search for streams via TuneIn, ShoutCast, or Dirble.
- 13. USB-Mass-Storage and MTP device support. (Linux only, and if relevant libraries installed)
- 14. Audio CD ripping and playback. (Linux only, and if relevant libraries installed)
- 15. Playback of non-MPD songs - via simple in-built HTTP server.
- 16. MPRISv2 DBUS interface.
- 17. Ratings support.
- 18. "Partitions" support.
+ 12. YouTube search and playback via yt-dlp (optional; yt-dlp must be installed).
+ 13. Radio stream support - with the ability to search for streams via TuneIn, ShoutCast, or Dirble.
+ 14. USB-Mass-Storage and MTP device support. (Linux only, and if relevant libraries installed)
+ 15. Audio CD ripping and playback. (Linux only, and if relevant libraries installed)
+ 16. Playback of non-MPD songs - via simple in-built HTTP server.
+ 17. MPRISv2 DBUS interface.
+ 18. Ratings support.
+ 19. "Partitions" support.
 
 Cantata started off as a fork of QtMPC, however, the code (and user interface) is now *very* different to that of QtMPC.
 For more detailed information, please refer to the main [README](https://raw.githubusercontent.com/nullobsi/cantata/master/README)

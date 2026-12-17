@@ -26,6 +26,7 @@
 #include "mpd-interface/mpdconnection.h"
 #include "mpd-interface/mpdparseutils.h"
 #include "network/networkaccessmanager.h"
+#include "online/youtubebackend.h"
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QRegularExpression>
@@ -202,8 +203,10 @@ static QString parse(const QByteArray& data, const QString& host)
 }
 
 StreamFetcher::StreamFetcher(QObject* p)
-	: QObject(p), job(nullptr), row(0), playQueueAction(true), prio(0), redirects(0)
+	: QObject(p), job(nullptr), row(0), playQueueAction(true), prio(0), redirects(0), youtube(new YoutubeClient(this))
 {
+	connect(youtube, &YoutubeClient::resolveFinished, this, &StreamFetcher::youtubeResolved);
+	connect(youtube, &YoutubeClient::error, this, &StreamFetcher::youtubeError);
 }
 
 StreamFetcher::~StreamFetcher()
@@ -245,6 +248,23 @@ void StreamFetcher::doNext()
 		}
 		emit status(tr("Loading %1").arg(report));
 		current = Utils::removeHash(current);
+		if (YoutubeClient::isPseudoUrl(current)) {
+			const QString id = YoutubeClient::videoIdFromPseudoUrl(current);
+			if (id.isEmpty()) {
+				emit error(tr("Invalid YouTube stream URL."));
+				doNext();
+				return;
+			}
+			const QSet<QString>& handlers = MPDConnection::self()->urlHandlers();
+			if (!handlers.isEmpty() && !handlers.contains(QLatin1String("https"))) {
+				emit error(tr("The connected MPD does not support HTTPS, which is required for YouTube streams."));
+				doNext();
+				return;
+			}
+			DBUG << "resolve youtube" << id;
+			youtube->resolve(id);
+			return;
+		}
 		// MPD 0.19.2 can handle m3u8
 		if (u.path().endsWith(QLatin1String(".m3u8"))) {
 			DBUG << "use orig (m3u8)" << current;
@@ -271,10 +291,13 @@ void StreamFetcher::doNext()
 		}
 	}
 
-	if (todo.isEmpty() && !done.isEmpty()) {
+	if (todo.isEmpty()) {
 		job = nullptr;
-		emit result(done, row, playQueueAction, prio, decreasePriority);
+		if (!done.isEmpty()) {
+			emit result(done, row, playQueueAction, prio, decreasePriority);
+		}
 		emit status(QString());
+		emit finished();
 	}
 }
 
@@ -286,7 +309,24 @@ void StreamFetcher::cancel()
 	data.clear();
 	current = QString();
 	cancelJob();
+	youtube->cancel();
 	emit status(QString());
+}
+
+void StreamFetcher::youtubeResolved(const QString& url)
+{
+	DBUG << url;
+	if (!url.isEmpty()) {
+		done.append(MPDParseUtils::addStreamName(url, currentName));
+	}
+	doNext();
+}
+
+void StreamFetcher::youtubeError(const QString& message)
+{
+	DBUG << message;
+	emit error(tr("Could not resolve YouTube stream: %1").arg(message));
+	doNext();
 }
 
 void StreamFetcher::dataReady()

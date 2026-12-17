@@ -417,7 +417,8 @@ PlayQueueModel::PlayQueueModel(QObject* parent)
 	fetcher = new StreamFetcher(this);
 	connect(this, SIGNAL(modelReset()), this, SLOT(stats()));
 	connect(fetcher, SIGNAL(result(const QStringList&, int, int, quint8, bool)), SLOT(addFiles(const QStringList&, int, int, quint8, bool)));
-	connect(fetcher, SIGNAL(result(const QStringList&, int, int, quint8, bool)), SIGNAL(streamsFetched()));
+	connect(fetcher, SIGNAL(finished()), SIGNAL(streamsFetched()));
+	connect(fetcher, SIGNAL(error(QString)), SIGNAL(error(QString)));
 	connect(fetcher, SIGNAL(status(QString)), SIGNAL(streamFetchStatus(QString)));
 	connect(this, SIGNAL(filesAdded(const QStringList, quint32, quint32, int, quint8, bool)),
 	        MPDConnection::self(), SLOT(add(const QStringList, quint32, quint32, int, quint8, bool)));

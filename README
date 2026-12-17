@@ -35,7 +35,8 @@ Cantata is a graphical client for MPD. It contains the following features:
  7. File organizer - use tags to organize files and folders.
  8. Ability to calculate ReplyGain tags. (if enabled at build-time)
  9. Dynamic playlists.
-10. Online services; Jamendo, Magnatune, and Podcasts.
+10. Online services; Jamendo, Magnatune, Podcasts, and YouTube search/playback
+    (YouTube requires yt-dlp).
 11. Radio stream support - with the ability to search for streams via TuneIn,
     ShoutCast, or IceCast.
 12. USB-Mass-Storage and MTP device support. (if enabled at build-time)
@@ -90,6 +91,12 @@ Cantata may also use the following optional libraries:
 8. LibEbur128 - ReplayGain detection code. If this is not found on the
    system then Cantata will use its own bundled copy.
 9. libavahi-common / libavahi-client - Avahi support (automatic mpd discovery)
+10. yt-dlp - YouTube search and playback (optional; required for the YouTube
+    source). Must be installed and available in PATH; alternatively set
+    CANTATA_YTDLP to the full path of the executable. YouTube playback also
+    requires MPD to support HTTPS URLs and the audio format returned by
+    yt-dlp. Resolved YouTube media URLs are time-limited, so queued tracks may
+    need to be added again after a few hours.
 
 
 3. Building
@@ -757,4 +764,3 @@ Ninja installed. Then, you can build Cantata using CMake:
 To create a DMG file for distribution, simply run `cpack` in the build
 directory. The Qt libraries will be copied to make a standalone
 executable.
-
