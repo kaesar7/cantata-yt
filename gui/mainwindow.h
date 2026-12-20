@@ -34,6 +34,7 @@
 #include "mpd-interface/mpdstatus.h"
 #include "mpd-interface/song.h"
 #include "ui_mainwindow.h"
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QStringList>
 #include <QToolButton>
@@ -286,6 +287,7 @@ private Q_SLOTS:
 private:
 	int prevPage;
 	MPDState lastState;
+	QElapsedTimer youtubePauseTimer;
 	qint32 lastSongId;
 	QString lastPartition;
 	PlayQueueProxyModel playQueueProxyModel;

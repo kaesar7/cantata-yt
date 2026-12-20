@@ -148,6 +148,11 @@ static Qt::Key nextKey(Qt::Key& key)
 static const char* constRatingKey = "rating";
 static const char* constUserSettingProp = "user-setting-1";
 static const char* constUserSetting2Prop = "user-setting-2";
+// WORKAROUND: MPD's curl input plugin does not reconnect a paused HTTP stream,
+// so resuming after a long pause uses a dead connection. Once MPD reconnects on
+// resume, remove this delay, youtubePauseTimer, the pause tracking in
+// updateStatus(), and the forced seek in playPauseTrack().
+static const qint64 constYoutubePauseSeekDelay = 60 * 1000;
 
 MainWindow::MainWindow(QWidget* parent)
 	: QMainWindow(parent), prevPage(-1), lastState(MPDState_Inactive), lastSongId(-1), autoScrollPlayQueue(true), singlePane(false), shown(false), currentPage(nullptr)
@@ -1866,9 +1871,19 @@ void MainWindow::playPauseTrack()
 	case MPDState_Playing:
 		emit pause(true);
 		break;
-	case MPDState_Paused:
+	case MPDState_Paused: {
+		// WORKAROUND: force MPD to reopen the /youtube/<id> resolver URL before
+		// unpausing, so a stale googlevideo connection is replaced by a fresh
+		// resolution. Only Cantata-initiated resumes are covered.
+		const qint32 songId = MPDStatus::self()->songId();
+		const Song song = PlayQueueModel::self()->getSongById(songId);
+		if (songId >= 0 && !YoutubeStreamInfo::videoIdFromUrl(song.file).isEmpty()
+		    && (!youtubePauseTimer.isValid() || youtubePauseTimer.elapsed() >= constYoutubePauseSeekDelay)) {
+			emit setSeekId(songId, MPDStatus::self()->timeElapsed());
+		}
 		emit pause(false);
 		break;
+	}
 	default:
 		if (PlayQueueModel::self()->rowCount() > 0) {
 			if (-1 != PlayQueueModel::self()->currentSong() && -1 != PlayQueueModel::self()->currentSongRow()) {
@@ -2208,6 +2223,17 @@ void MainWindow::updateStatus(MPDStatus* const status)
 	}
 
 	// Update status info
+	if (MPDState_Paused == status->state()) {
+		if (!youtubePauseTimer.isValid()) {
+			const Song song = PlayQueueModel::self()->getSongById(status->songId());
+			if (!YoutubeStreamInfo::videoIdFromUrl(song.file).isEmpty()) {
+				youtubePauseTimer.start();
+			}
+		}
+	}
+	else {
+		youtubePauseTimer.invalidate();
+	}
 	lastState = status->state();
 	lastSongId = status->songId();
 	lastPartition = status->partition();

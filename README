@@ -109,7 +109,11 @@ Cantata may also use the following optional libraries:
     video are coalesced while a resolution is in progress, so the multiple
     range requests MPD makes for a seek share one yt-dlp run. If the resolver
     is unavailable, tracks fall back to direct media URLs, which are
-    time-limited.
+    time-limited. When a paused YouTube stream is resumed from Cantata after
+    a pause of at least 60 seconds, Cantata seeks to the current position
+    before unpausing so MPD reopens the resolver URL and gets a fresh media
+    URL. This works around MPD not reconnecting paused HTTP streams and will
+    be removed when MPD handles resume itself.
 
 
 3. Building
