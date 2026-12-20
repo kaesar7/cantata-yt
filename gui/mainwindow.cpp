@@ -1598,10 +1598,12 @@ void MainWindow::setRating()
 void MainWindow::initMpris()
 {
 #ifdef QT_QTDBUS_FOUND
+	bool newMpris = false;
 	if (Settings::self()->mpris()) {
 		if (!mpris) {
 			mpris = new Mpris(this);
 			connect(mpris, SIGNAL(showMainWindow()), this, SLOT(restoreWindow()));
+			newMpris = true;
 		}
 	}
 	else if (mpris) {
@@ -1609,7 +1611,20 @@ void MainWindow::initMpris()
 		mpris->deleteLater();
 		mpris = nullptr;
 	}
-	CurrentCover::self()->setEnabled(mpris || Settings::self()->showPopups() || 0 != Settings::self()->playQueueBackground() || Settings::self()->showCoverWidget());
+	const bool enableCover = mpris || Settings::self()->showPopups() || 0 != Settings::self()->playQueueBackground() || Settings::self()->showCoverWidget();
+	if (mpris && newMpris && !current.isEmpty()) {
+		// A newly created MPRIS player has no current song yet; seed it before re-publishing art.
+		mpris->updateCurrentSong(current);
+	}
+	CurrentCover::self()->setEnabled(enableCover);
+	if (enableCover && !current.isEmpty()) {
+		// setEnabled(false) clears CurrentCover's song, so this re-publishes the current art.
+		CurrentCover::self()->update(current);
+	}
+	if (mpris && newMpris && enableCover && !current.isEmpty() && CurrentCover::self()->isValid() && !CurrentCover::self()->fileName().isEmpty()) {
+		// Covers/art already published while CurrentCover stayed enabled are not re-emitted by update().
+		mpris->updateCurrentCover(CurrentCover::self()->fileName());
+	}
 #endif
 }
 
@@ -1651,7 +1666,11 @@ void MainWindow::readSettings()
 	// See #863
 	QTimer::singleShot(0, this, SLOT(initMpris()));
 #else
-	CurrentCover::self()->setEnabled(Settings::self()->showPopups() || 0 != Settings::self()->playQueueBackground() || Settings::self()->showCoverWidget());
+	const bool enableCover = Settings::self()->showPopups() || 0 != Settings::self()->playQueueBackground() || Settings::self()->showCoverWidget();
+	CurrentCover::self()->setEnabled(enableCover);
+	if (enableCover && !current.isEmpty()) {
+		CurrentCover::self()->update(current);
+	}
 #endif
 
 	checkMpdDir();

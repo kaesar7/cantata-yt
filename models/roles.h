@@ -74,7 +74,10 @@ enum Roles {
 	Role_CatergizedHasSubText,
 
 	// PlayQueueModel...
-	Role_Time
+	Role_Time,
+
+	// YouTube thumbnails (16:9)
+	Role_ThumbnailId
 };
 }
 

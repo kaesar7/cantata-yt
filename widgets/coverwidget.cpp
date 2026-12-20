@@ -66,7 +66,8 @@ void CoverLabel::updateToolTip(bool isEvent)
 	}
 
 	const Song& current = CurrentCover::self()->song();
-	if (current.isEmpty() || current.isStandardStream() || OnlineService::showLogoAsCover(current)) {
+	const bool youtubeThumbnail = CurrentCover::self()->hasYoutubeThumbnail();
+	if (!youtubeThumbnail && (current.isEmpty() || current.isStandardStream() || OnlineService::showLogoAsCover(current))) {
 		setToolTip(QString());
 		return;
 	}

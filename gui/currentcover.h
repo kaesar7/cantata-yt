@@ -25,6 +25,7 @@
 #define CURRENT_COVERW_H
 
 #include "mpd-interface/song.h"
+#include "online/youtubethumbnails.h"
 #include <QImage>
 #include <QObject>
 
@@ -45,6 +46,7 @@ public:
 	bool isValid() const { return valid; }
 	const QString& fileName() const { return coverFileName; }
 	const QImage& image() const { return img; }
+	bool hasYoutubeThumbnail() const;
 
 Q_SIGNALS:
 	void coverImage(const QImage& img);
@@ -53,9 +55,12 @@ Q_SIGNALS:
 private Q_SLOTS:
 	void coverRetrieved(const Song& s, const QImage& img, const QString& file);
 	void setDefault();
+	void youtubeReady(const QString& videoId, YoutubeThumbnails::Tier tier);
 
 private:
 	const QImage& stdImage(const Song& s);
+	void updateYoutubeCover(const QString& videoId);
+	void applyYoutubeCover(const QString& videoId, const QString& file, const QImage& image);
 #if !defined Q_OS_WIN && !defined Q_OS_MAC
 	void initIconThemes();
 	QString findIcon(const QStringList& names);
@@ -67,6 +72,8 @@ private:
 	Song current;
 	mutable QImage img;
 	QString coverFileName;
+	QString currentYoutubeId;
+	QString youtubeCoverFile;
 	QImage noStreamCover;
 	QImage noPodcastCover;
 	QImage noCover;

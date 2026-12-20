@@ -34,6 +34,7 @@
 #include "models/actionmodel.h"
 #include "models/proxymodel.h"
 #include "models/roles.h"
+#include "online/youtubethumbnails.h"
 #include "support/action.h"
 #include "support/actioncollection.h"
 #include "support/configuration.h"
@@ -70,6 +71,12 @@ static inline int adjust(int v)
 	else {
 		return Icon::stdSize(v);
 	}
+}
+
+static inline int thumbnailHeight()
+{
+	// 16:9 thumbnail height for list rows; row height itself stays text-driven.
+	return qMin(listCoverSize, int(2 * QFontMetricsF(QApplication::font()).height()));
 }
 
 void ItemView::setup()
@@ -292,13 +299,16 @@ public:
 		QRect r(option.rect);
 		QRect r2(r);
 		QString childText = index.data(Cantata::Role_SubText).toString();
+		// YouTube rows reserve a fixed 16:9 thumbnail slot (list mode only).
+		const QString thumbnailId = !iconMode && !showCapacity ? index.data(Cantata::Role_ThumbnailId).toString() : QString();
+		const bool haveThumbnail = !thumbnailId.isEmpty();
 
 		QPixmap pix;
 		if (showCapacity) {
 			const_cast<QAbstractItemModel*>(index.model())->setData(index, iconMode ? zoomedSize(view, gridCoverSize) : listCoverSize, Cantata::Role_Image);
 			pix = index.data(Cantata::Role_Image).value<QPixmap>();
 		}
-		if (pix.isNull() && (iconMode || index.data(Cantata::Role_ListImage).toBool())) {
+		if (pix.isNull() && !haveThumbnail && (iconMode || index.data(Cantata::Role_ListImage).toBool())) {
 			Song cSong = index.data(iconMode ? Cantata::Role_GridCoverSong : Cantata::Role_CoverSong).value<Song>();
 			COVERS_DBUG << "Cover song" << cSong.albumArtist() << cSong.album << cSong.file << index.data().toString() << iconMode;
 			if (!cSong.isEmpty()) {
@@ -308,7 +318,7 @@ public:
 				}
 			}
 		}
-		if (pix.isNull()) {
+		if (pix.isNull() && !haveThumbnail) {
 			COVERS_DBUG << "No cover image, use decoration";
 			int size = iconMode ? zoomedSize(view, gridCoverSize) : detailedViewDecorationSize;
 			pix = index.data(Qt::DecorationRole).value<QIcon>().pixmap(size, size, selected && textColor == qApp->palette().color(QPalette::HighlightedText) ? QIcon::Selected : QIcon::Normal);
@@ -340,7 +350,47 @@ public:
 		else {
 			r.adjust(constBorder, 0, -constBorder, 0);
 		}
-		if (!pix.isNull()) {
+		if (haveThumbnail) {
+			// Fixed 16:9 slot, clamped to the available row height. The slot is reserved
+			// even while loading/failed so that text never reflows.
+			const int thumbH = qMin(thumbnailHeight(), r.height());
+			const int thumbW = qRound(thumbH * 16.0 / 9.0);
+			const int thumbX = rtl ? r.x() + r.width() - thumbW : r.x() + 2;
+			const int thumbY = r.y() + ((r.height() - thumbH) / 2);
+			const QImage image = YoutubeThumbnails::self()->image(thumbnailId, YoutubeThumbnails::Low);
+			if (!image.isNull()) {
+				painter->save();
+				painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+				painter->drawImage(QRectF(thumbX, thumbY, thumbW, thumbH), image);
+				painter->restore();
+			}
+			else {
+				COVERS_DBUG << "No thumbnail image, use decoration";
+				QPixmap globe = index.data(Qt::DecorationRole).value<QIcon>().pixmap(detailedViewDecorationSize, detailedViewDecorationSize,
+				                                                                      selected && textColor == qApp->palette().color(QPalette::HighlightedText) ? QIcon::Selected : QIcon::Normal);
+				if (!globe.isNull()) {
+					QSize globeSize = globe.size() / globe.DEVICE_PIXEL_RATIO();
+					if (globeSize.width() > thumbW || globeSize.height() > thumbH) {
+						globeSize = globeSize.scaled(QSize(thumbW, thumbH), Qt::KeepAspectRatio);
+					}
+					const int globeX = thumbX + ((thumbW - globeSize.width()) / 2);
+					const int globeY = thumbY + ((thumbH - globeSize.height()) / 2);
+					painter->save();
+					painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+					painter->drawPixmap(globeX, globeY, globeSize.width(), globeSize.height(), globe);
+					painter->restore();
+				}
+			}
+			if (rtl) {
+				// Mirror: thumbnail on the right (flush like the RTL decoration), same gap to text.
+				r.adjust(3, 0, -(thumbW + 3), 0);
+			}
+			else {
+				// Text offset = border + thumbW + 5 (63 logical at default font).
+				r.adjust(thumbW + 5, 0, -3, 0);
+			}
+		}
+		else if (!pix.isNull()) {
 			QSize layoutSize = pix.size() / pix.DEVICE_PIXEL_RATIO();
 			int adjust = qMax(layoutSize.width(), layoutSize.height());
 			if (AP_VTop == actionPos) {
@@ -733,6 +783,12 @@ ItemView::ItemView(QWidget* p)
 	connect(title, SIGNAL(addToPlayQueue()), this, SLOT(addTitleButtonClicked()));
 	connect(title, SIGNAL(replacePlayQueue()), this, SLOT(replaceTitleButtonClicked()));
 	connect(Covers::self(), SIGNAL(loaded(Song, int)), this, SLOT(coverLoaded(Song, int)));
+	connect(YoutubeThumbnails::self(), &YoutubeThumbnails::ready, this, [this](const QString&, YoutubeThumbnails::Tier) {
+		listView->viewport()->update();
+		if (treeView->isVisible()) {
+			treeView->viewport()->update();
+		}
+	});
 	searchWidget->setVisible(false);
 #ifdef Q_OS_MAC
 	treeView->setAttribute(Qt::WA_MacShowFocusRect, 0);

@@ -23,11 +23,13 @@
 
 #include "youtubeservice.h"
 #include "http/httpserver.h"
+#include "models/roles.h"
 #include "mpd-interface/mpdconnection.h"
 #include "mpd-interface/mpdparseutils.h"
 #include "mpd-interface/song.h"
 #include "support/icon.h"
 #include "youtubebackend.h"
+#include "youtubethumbnails.h"
 #include <QSet>
 
 static const QLatin1String constName("youtube");
@@ -58,6 +60,15 @@ QString YoutubeService::title() const
 QString YoutubeService::descr() const
 {
 	return tr("Search and play music from YouTube");
+}
+
+QVariant YoutubeService::data(const QModelIndex& index, int role) const
+{
+	if (index.isValid() && Cantata::Role_ThumbnailId == role) {
+		const Song* song = toSong(index);
+		return song ? QVariant(YoutubeThumbnails::videoIdFromSong(*song)) : QVariant();
+	}
+	return OnlineSearchService::data(index, role);
 }
 
 void YoutubeService::search(const QString& key, const QString& value)
@@ -101,6 +112,7 @@ void YoutubeService::cancel()
 	if (client) {
 		client->cancel();
 	}
+	YoutubeThumbnails::self()->cancelListRequests();
 	loading = false;
 	fetchingMore = false;
 }

@@ -28,6 +28,7 @@
 #include "playeradaptor.h"
 #include "rootadaptor.h"
 #include <QDBusObjectPath>
+#include <QUrl>
 
 static inline qlonglong convertTime(qlonglong t)
 {
@@ -260,7 +261,7 @@ QVariantMap Mpris::Metadata() const
 			}
 		}
 		if (!currentCover.isEmpty()) {
-			metadataMap.insert("mpris:artUrl", "file://" + currentCover);
+			metadataMap.insert("mpris:artUrl", QUrl::fromLocalFile(currentCover).toString(QUrl::FullyEncoded));
 		}
 	}
 

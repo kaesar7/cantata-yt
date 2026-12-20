@@ -525,6 +525,7 @@ target_sources(
         online/onlinesearchwidget.cpp
         online/podcastservice.cpp
         online/youtubebackend.cpp
+        online/youtubethumbnails.cpp
         online/youtubeservice.cpp
         online/youtubewidget.cpp
         online/rssparser.cpp

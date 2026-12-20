@@ -25,6 +25,7 @@
 #include "config.h"
 #include "covers.h"
 #include "online/onlineservice.h"
+#include "online/youtubethumbnails.h"
 #include "support/globalstatic.h"
 #include "support/utils.h"
 #include "widgets/icons.h"
@@ -124,6 +125,7 @@ CurrentCover::CurrentCover()
 {
 	img = stdImage(current);
 	coverFileName = noCoverFileName;
+	connect(YoutubeThumbnails::self(), &YoutubeThumbnails::ready, this, &CurrentCover::youtubeReady);
 }
 
 CurrentCover::~CurrentCover()
@@ -133,7 +135,8 @@ CurrentCover::~CurrentCover()
 const QImage& CurrentCover::stdImage(const Song& s)
 {
 	bool podcast = s.isFromOnlineService() && OnlineService::isPodcasts(s.onlineService());
-	bool stream = s.isStandardStream() || OnlineService::showLogoAsCover(s);
+	// Any track with a derivable YouTube ID is a stream even if its Song type is unusual.
+	bool stream = s.isStandardStream() || OnlineService::showLogoAsCover(s) || !YoutubeThumbnails::videoIdFromSong(s).isEmpty();
 
 	QImage& img = podcast
 			? noPodcastCover
@@ -184,6 +187,11 @@ const QImage& CurrentCover::stdImage(const Song& s)
 	return img;
 }
 
+bool CurrentCover::hasYoutubeThumbnail() const
+{
+	return !currentYoutubeId.isEmpty() && !youtubeCoverFile.isEmpty() && coverFileName == youtubeCoverFile && !img.isNull();
+}
+
 void CurrentCover::setEnabled(bool e)
 {
 	if (enabled == e) {
@@ -200,6 +208,9 @@ void CurrentCover::setEnabled(bool e)
 		disconnect(Covers::self(), SIGNAL(cover(const Song&, const QImage&, const QString&)), this, SLOT(coverRetrieved(const Song&, const QImage&, const QString&)));
 		disconnect(Covers::self(), SIGNAL(coverUpdated(const Song&, const QImage&, const QString&)), this, SLOT(coverRetrieved(const Song&, const QImage&, const QString&)));
 		current = Song();
+		currentYoutubeId.clear();
+		youtubeCoverFile.clear();
+		YoutubeThumbnails::self()->clearCurrentVideo();
 	}
 }
 
@@ -209,11 +220,23 @@ void CurrentCover::update(const Song& s)
 		return;
 	}
 
-	if (s.albumArtist() != current.albumArtist() || s.album != current.album || s.isStream() != current.isStream() || s.onlineService() != current.onlineService()) {
+	const QString youtubeId = YoutubeThumbnails::videoIdFromSong(s);
+	const bool youtube = !youtubeId.isEmpty();
+	if (s.albumArtist() != current.albumArtist() || s.album != current.album || s.isStream() != current.isStream() || s.onlineService() != current.onlineService()
+	    || youtubeId != currentYoutubeId || (youtube && s.file != current.file)) {
 		current = s;
 		if (timer) {
 			timer->stop();
 		}
+		if (youtube) {
+			currentYoutubeId = youtubeId;
+			youtubeCoverFile.clear();
+			updateYoutubeCover(youtubeId);
+			return;
+		}
+		currentYoutubeId.clear();
+		youtubeCoverFile.clear();
+		YoutubeThumbnails::self()->clearCurrentVideo();
 		if (!s.isUnknownAlbum() && ((!s.albumArtist().isEmpty() && !s.album.isEmpty() && !current.isStandardStream()) || OnlineService::showLogoAsCover(s))) {
 			Covers::Image cImg = Covers::self()->requestImage(s, true);
 			valid = !cImg.img.isNull();
@@ -254,8 +277,85 @@ void CurrentCover::update(const Song& s)
 	}
 }
 
+void CurrentCover::updateYoutubeCover(const QString& videoId)
+{
+	YoutubeThumbnails* yt = YoutubeThumbnails::self();
+	yt->setCurrentVideo(videoId);
+
+	const QString highFile = yt->cachedFile(videoId, YoutubeThumbnails::High);
+	const QImage highImage = highFile.isEmpty() ? QImage() : yt->cachedImage(videoId, YoutubeThumbnails::High);
+	const bool highUsable = !highFile.isEmpty() && !highImage.isNull();
+
+	QString lowFile;
+	QImage lowImage;
+	if (!highUsable) {
+		lowFile = yt->cachedFile(videoId, YoutubeThumbnails::Low);
+		lowImage = lowFile.isEmpty() ? QImage() : yt->cachedImage(videoId, YoutubeThumbnails::Low);
+	}
+	const bool lowUsable = !lowFile.isEmpty() && !lowImage.isNull();
+
+	if (highUsable) {
+		applyYoutubeCover(videoId, highFile, highImage);
+	}
+	else if (lowUsable) {
+		applyYoutubeCover(videoId, lowFile, lowImage);
+	}
+	else {
+		youtubeCoverFile.clear();
+		img = stdImage(current);
+		valid = true;
+		setDefault();
+	}
+
+	if (!highUsable && !lowUsable) {
+		// Request Low first so a quick preview can be shown while High is fetched.
+		yt->request(videoId, YoutubeThumbnails::Low, YoutubeThumbnails::HighPriority);
+	}
+	yt->request(videoId, YoutubeThumbnails::High, YoutubeThumbnails::HighPriority);
+}
+
+void CurrentCover::applyYoutubeCover(const QString& videoId, const QString& file, const QImage& image)
+{
+	if (!enabled || videoId != currentYoutubeId || file.isEmpty() || image.isNull()) {
+		return;
+	}
+	if (file == youtubeCoverFile && file == coverFileName && image == img) {
+		return;
+	}
+	valid = true;
+	coverFileName = file;
+	youtubeCoverFile = file;
+	// CoverWidget::coverImage() ignores its argument and reads image(), so update img first.
+	img = image;
+	emit coverFile(file);
+	emit coverImage(img);
+}
+
+void CurrentCover::youtubeReady(const QString& videoId, YoutubeThumbnails::Tier tier)
+{
+	Q_UNUSED(tier)
+	if (!enabled || videoId.isEmpty() || videoId != currentYoutubeId) {
+		return;
+	}
+
+	YoutubeThumbnails* yt = YoutubeThumbnails::self();
+	QString file = yt->cachedFile(videoId, YoutubeThumbnails::High);
+	QImage image = file.isEmpty() ? QImage() : yt->cachedImage(videoId, YoutubeThumbnails::High);
+	if (image.isNull()) {
+		file = yt->cachedFile(videoId, YoutubeThumbnails::Low);
+		image = file.isEmpty() ? QImage() : yt->cachedImage(videoId, YoutubeThumbnails::Low);
+	}
+	if (file.isEmpty() || image.isNull()) {
+		return;
+	}
+	applyYoutubeCover(videoId, file, image);
+}
+
 void CurrentCover::coverRetrieved(const Song& s, const QImage& newImage, const QString& file)
 {
+	if (!currentYoutubeId.isEmpty()) {
+		return;
+	}
 	if (!s.isArtistImageRequest() && s.albumArtist() == current.albumArtist() && s.album == current.album) {
 		if (timer) {
 			timer->stop();
@@ -276,7 +376,7 @@ void CurrentCover::coverRetrieved(const Song& s, const QImage& newImage, const Q
 void CurrentCover::setDefault()
 {
 	bool podcast = current.isFromOnlineService() && OnlineService::isPodcasts(current.onlineService());
-	bool stream = current.isStandardStream() || OnlineService::showLogoAsCover(current);
+	bool stream = current.isStandardStream() || OnlineService::showLogoAsCover(current) || !YoutubeThumbnails::videoIdFromSong(current).isEmpty();
 
 	coverFileName = podcast
 			? noPodcastCoverFileName

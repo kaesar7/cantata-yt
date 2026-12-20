@@ -38,6 +38,7 @@ public:
 	QString name() const override;
 	QString title() const override;
 	QString descr() const override;
+	QVariant data(const QModelIndex& index, int role) const override;
 	void search(const QString& key, const QString& value) override;
 	void cancel() override;
 	bool canLoadMore() const;
