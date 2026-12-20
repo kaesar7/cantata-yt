@@ -22,7 +22,6 @@
  */
 
 #include "youtubebackend.h"
-#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -38,6 +37,7 @@
 
 static const int constSearchTimeout = 60 * 1000;
 static const int constResolveTimeout = 30 * 1000;
+static const int constResolveBudget = 45 * 1000;
 static const int constProbeTimeout = 8 * 1000;
 // Freshly issued googlevideo URLs can reject requests for several seconds.
 // Probe immediately, then again after 2s and 6s before trying another client.
@@ -112,11 +112,13 @@ static bool isRetryableProbeFailure(int status)
 }
 
 YoutubeClient::YoutubeClient(QObject* parent)
-	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), probeTimer(new QTimer(this)), retryTimer(new QTimer(this)), network(nullptr), probeReply(nullptr),
+	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), resolveTimer(new QTimer(this)), probeTimer(new QTimer(this)), retryTimer(new QTimer(this)), network(nullptr), probeReply(nullptr),
 	  operation(None), searchRequested(0), extractionAttempt(0), probeAttempt(0)
 {
 	timeoutTimer->setSingleShot(true);
 	connect(timeoutTimer, &QTimer::timeout, this, &YoutubeClient::timeout);
+	resolveTimer->setSingleShot(true);
+	connect(resolveTimer, &QTimer::timeout, this, &YoutubeClient::resolveTimeout);
 	probeTimer->setSingleShot(true);
 	connect(probeTimer, &QTimer::timeout, this, &YoutubeClient::probeTimeout);
 	retryTimer->setSingleShot(true);
@@ -193,69 +195,8 @@ void YoutubeClient::resolve(const QString& id)
 	}
 	videoId = id;
 	extractionAttempt = 0;
+	resolveTimer->start(constResolveBudget);
 	startProcess(Resolve, resolveArguments(videoId));
-}
-
-QString YoutubeClient::resolveSync(const QString& videoId, QString* errorMessage, int timeoutMs)
-{
-	auto setError = [errorMessage](const QString& message) {
-		if (errorMessage) {
-			*errorMessage = message;
-		}
-	};
-
-	if (!isValidVideoId(videoId)) {
-		setError(tr("Invalid YouTube video identifier."));
-		return QString();
-	}
-
-	const QString exe = executable();
-	if (exe.isEmpty()) {
-		setError(tr("yt-dlp was not found. Install yt-dlp and ensure it is available in PATH."));
-		return QString();
-	}
-
-	YoutubeClient client;
-	QEventLoop loop;
-	QTimer deadline;
-	QString resolvedUrl;
-	QString failure;
-	bool timedOut = false;
-
-	deadline.setSingleShot(true);
-	QObject::connect(&client, &YoutubeClient::resolveFinished, &loop, [&](const QString& url) {
-		resolvedUrl = url;
-		loop.quit();
-	});
-	QObject::connect(&client, &YoutubeClient::error, &loop, [&](const QString& message) {
-		if (failure.isEmpty()) {
-			failure = message;
-		}
-		loop.quit();
-	});
-	QObject::connect(&deadline, &QTimer::timeout, &loop, [&]() {
-		timedOut = true;
-		loop.quit();
-	});
-
-	deadline.start(qMax(1, timeoutMs));
-	client.resolve(videoId);
-	if (resolvedUrl.isEmpty() && failure.isEmpty() && !timedOut) {
-		loop.exec();
-	}
-	deadline.stop();
-
-	if (!resolvedUrl.isEmpty()) {
-		return resolvedUrl;
-	}
-	if (timedOut) {
-		client.cancel();
-		setError(tr("YouTube resolution timed out."));
-	}
-	else {
-		setError(failure.isEmpty() ? tr("yt-dlp did not return a playable stream URL.") : failure);
-	}
-	return QString();
 }
 
 void YoutubeClient::startProcess(Operation op, const QStringList& args)
@@ -291,6 +232,7 @@ void YoutubeClient::cleanupProcess()
 		disconnect(p, nullptr, this, nullptr);
 		if (QProcess::NotRunning != p->state()) {
 			p->kill();
+			p->waitForFinished(1000);
 		}
 		p->deleteLater();
 	}
@@ -313,6 +255,7 @@ void YoutubeClient::cleanup()
 {
 	cleanupProcess();
 	stopProbe();
+	resolveTimer->stop();
 	operation = None;
 	videoId.clear();
 	mediaUrl.clear();
@@ -340,6 +283,15 @@ void YoutubeClient::timeout()
 	const QString message = Search == operation ? tr("yt-dlp search timed out.") : tr("yt-dlp took too long to resolve the stream.");
 	cleanup();
 	Q_EMIT error(message);
+}
+
+void YoutubeClient::resolveTimeout()
+{
+	if (Resolve != operation) {
+		return;
+	}
+	cleanup();
+	Q_EMIT error(tr("YouTube resolution timed out."));
 }
 
 void YoutubeClient::startProbe()

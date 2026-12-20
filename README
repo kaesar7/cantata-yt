@@ -105,8 +105,11 @@ Cantata may also use the following optional libraries:
     briefly return HTTP 403, so such responses are retried after short delays,
     then yt-dlp is asked to re-resolve without the player client that produced
     the rejected URL. If the URL still cannot be validated, no redirect is
-    returned. If the resolver is unavailable, tracks fall back to direct media
-    URLs, which are time-limited.
+    returned and Cantata reports the error in its UI. Requests for the same
+    video are coalesced while a resolution is in progress, so the multiple
+    range requests MPD makes for a seek share one yt-dlp run. If the resolver
+    is unavailable, tracks fall back to direct media URLs, which are
+    time-limited.
 
 
 3. Building

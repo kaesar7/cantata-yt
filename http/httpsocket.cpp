@@ -44,6 +44,7 @@
 	if (HttpServer::debugEnabled()) qWarning() << "HttpSocket" << __FUNCTION__
 
 static const quint64 constMaxBuffer = 32768;
+static const qint64 constYoutubeCacheTimeout = 10 * 1000;
 
 static QString detectMimeType(const QString& file)
 {
@@ -184,6 +185,8 @@ static void getRange(const QStringList& params, qint32& from, qint32& to)
 HttpSocket::HttpSocket(const QString& iface, quint16 port, bool allowFallback)
 	: QTcpServer(nullptr), cfgInterface(iface), terminated(false)
 {
+	youtubeCacheTimer.start();
+
 	if (!openPort(port) && allowFallback) {
 		openPort(0);
 	}
@@ -195,6 +198,11 @@ HttpSocket::HttpSocket(const QString& iface, quint16 port, bool allowFallback)
 	connect(MPDConnection::self(), SIGNAL(cantataStreams(QStringList)), this, SLOT(cantataStreams(QStringList)));
 	connect(MPDConnection::self(), SIGNAL(removedIds(QSet<qint32>)), this, SLOT(removedIds(QSet<qint32>)));
 	connect(this, SIGNAL(newConnection()), SLOT(handleNewConnection()));
+}
+
+HttpSocket::~HttpSocket()
+{
+	cancelYoutubeJobs();
 }
 
 bool HttpSocket::openPort(quint16 p)
@@ -217,6 +225,7 @@ void HttpSocket::terminate()
 	}
 	DBUG;
 	terminated = true;
+	cancelYoutubeJobs();
 	close();
 	deleteLater();
 }
@@ -399,8 +408,8 @@ void HttpSocket::readClient()
 				}
 			}
 			else if (url.path().startsWith(QLatin1String("/youtube/"))) {
-				handleYoutubeRequest(socket, url.path().mid(9));
-				ok = true;
+				startYoutubeRequest(socket, url.path().mid(9));
+				return;
 			}
 
 			if (!ok) {
@@ -428,6 +437,27 @@ void HttpSocket::discardClient()
 	static_cast<QTcpSocket*>(sender())->deleteLater();
 }
 
+void HttpSocket::youtubeSocketDisconnected()
+{
+	QTcpSocket* socket = qobject_cast<QTcpSocket*>(sender());
+	if (!socket) {
+		return;
+	}
+
+	for (YoutubeJob* job : youtubeJobs) {
+		for (int i = 0; i < job->sockets.count(); ++i) {
+			if (job->sockets.at(i).data() == socket) {
+				job->sockets.removeAt(i);
+				Q_EMIT youtubeResolveFinished(job->videoId);
+				if (job->sockets.isEmpty()) {
+					cancelYoutubeJob(job);
+				}
+				return;
+			}
+		}
+	}
+}
+
 void HttpSocket::mpdAddress(const QString& a)
 {
 	mpdAddr = a;
@@ -448,29 +478,142 @@ void HttpSocket::sendErrorResponse(QTcpSocket* socket, int code)
 								 "\r\n";
 }
 
-void HttpSocket::handleYoutubeRequest(QTcpSocket* socket, const QString& videoId)
+void HttpSocket::startYoutubeRequest(QTcpSocket* socket, const QString& videoId)
 {
 	if (!YoutubeClient::isValidVideoId(videoId)) {
 		DBUG << "Invalid YouTube video id" << videoId;
 		sendErrorResponse(socket, 404);
+		closeYoutubeSocket(socket);
 		return;
 	}
 
+	disconnect(socket, &QTcpSocket::readyRead, this, &HttpSocket::readClient);
 	Q_EMIT youtubeResolveStarted(videoId);
-	QString error;
-	const QString mediaUrl = YoutubeClient::resolveSync(videoId, &error);
-	Q_EMIT youtubeResolveFinished(videoId);
-	if (mediaUrl.isEmpty() || mediaUrl.contains(QLatin1Char('\r')) || mediaUrl.contains(QLatin1Char('\n'))) {
-		DBUG << "Failed to resolve YouTube video" << videoId << error;
-		sendErrorResponse(socket, 502);
+
+	const auto cached = youtubeCache.constFind(videoId);
+	if (cached != youtubeCache.constEnd()) {
+		const qint64 age = youtubeCacheTimer.elapsed() - cached->timestamp;
+		if (age >= 0 && age <= constYoutubeCacheTimeout) {
+			const QString mediaUrl = cached->mediaUrl;
+			DBUG << "using cached resolution for" << videoId;
+			sendYoutubeRedirect(socket, mediaUrl);
+			Q_EMIT youtubeResolveFinished(videoId);
+			return;
+		}
+		youtubeCache.remove(videoId);
+	}
+
+	for (YoutubeJob* job : youtubeJobs) {
+		if (job->videoId == videoId) {
+			DBUG << "waiting for in-flight resolution of" << videoId;
+			job->sockets.append(QPointer<QTcpSocket>(socket));
+			connect(socket, &QTcpSocket::disconnected, this, &HttpSocket::youtubeSocketDisconnected);
+			return;
+		}
+	}
+
+	YoutubeJob* job = new YoutubeJob;
+	job->videoId = videoId;
+	job->sockets.append(QPointer<QTcpSocket>(socket));
+	job->client = new YoutubeClient(this);
+	youtubeJobs.append(job);
+	connect(socket, &QTcpSocket::disconnected, this, &HttpSocket::youtubeSocketDisconnected);
+	connect(job->client, &YoutubeClient::resolveFinished, this, [this, job](const QString& url) {
+		finishYoutubeJob(job, url, QString());
+	});
+	connect(job->client, &YoutubeClient::error, this, [this, job](const QString& message) {
+		finishYoutubeJob(job, QString(), message);
+	});
+	DBUG << "resolving" << videoId;
+	job->client->resolve(videoId);
+}
+
+void HttpSocket::finishYoutubeJob(YoutubeJob* job, const QString& mediaUrl, const QString& errorMessage)
+{
+	if (!youtubeJobs.removeOne(job)) {
 		return;
 	}
-	if (QTcpSocket::ConnectedState != socket->state()) {
-		DBUG << "Client disconnected before redirect" << videoId;
+	const QString videoId = job->videoId;
+	const QList<QPointer<QTcpSocket>> sockets = job->sockets;
+	job->sockets.clear();
+	if (job->client) {
+		disconnect(job->client, nullptr, this, nullptr);
+		job->client->deleteLater();
+	}
+	delete job;
+
+	const bool validUrl = !mediaUrl.isEmpty() && !mediaUrl.contains(QLatin1Char('\r')) && !mediaUrl.contains(QLatin1Char('\n'));
+	if (validUrl) {
+		if (!sockets.isEmpty()) {
+			youtubeCache.insert(videoId, CachedResolution{mediaUrl, youtubeCacheTimer.elapsed()});
+		}
+		for (const QPointer<QTcpSocket>& socket : sockets) {
+			sendYoutubeRedirect(socket.data(), mediaUrl);
+			Q_EMIT youtubeResolveFinished(videoId);
+		}
 		return;
 	}
 
-	DBUG << "redirect" << videoId << "to" << mediaUrl;
+	const QString message = errorMessage.isEmpty()
+			? tr("yt-dlp did not return a playable stream URL.")
+			: errorMessage;
+	qWarning() << "HttpSocket" << "Failed to resolve YouTube video" << videoId << message;
+	Q_EMIT error(tr("Could not resolve YouTube stream: %1").arg(message));
+	for (const QPointer<QTcpSocket>& socket : sockets) {
+		sendYoutubeError(socket.data());
+		Q_EMIT youtubeResolveFinished(videoId);
+	}
+}
+
+void HttpSocket::cancelYoutubeJob(YoutubeJob* job)
+{
+	if (!youtubeJobs.removeOne(job)) {
+		return;
+	}
+	if (job->client) {
+		disconnect(job->client, nullptr, this, nullptr);
+		job->client->cancel();
+		job->client->deleteLater();
+	}
+	job->sockets.clear();
+	delete job;
+}
+
+void HttpSocket::cancelYoutubeJobs()
+{
+	const QList<YoutubeJob*> jobs = youtubeJobs;
+	youtubeJobs.clear();
+	for (YoutubeJob* job : jobs) {
+		if (job->client) {
+			disconnect(job->client, nullptr, this, nullptr);
+			job->client->cancel();
+			job->client->deleteLater();
+		}
+		for (const QPointer<QTcpSocket>& socket : job->sockets) {
+			if (socket) {
+				disconnect(socket.data(), nullptr, this, nullptr);
+				socket->close();
+				socket->deleteLater();
+			}
+		}
+		delete job;
+	}
+	youtubeCache.clear();
+}
+
+void HttpSocket::sendYoutubeRedirect(QTcpSocket* socket, const QString& mediaUrl)
+{
+	if (!socket) {
+		return;
+	}
+	disconnect(socket, nullptr, this, nullptr);
+	if (QTcpSocket::ConnectedState != socket->state()) {
+		DBUG << "Client disconnected before redirect";
+		socket->deleteLater();
+		return;
+	}
+
+	DBUG << "redirect to" << mediaUrl;
 	const QByteArray response = QByteArrayLiteral("HTTP/1.0 302 Found\r\nLocation: ") + mediaUrl.toUtf8()
 	        + QByteArrayLiteral("\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 	socket->write(response);
@@ -478,6 +621,36 @@ void HttpSocket::handleYoutubeRequest(QTcpSocket* socket, const QString& videoId
 	if (QTcpSocket::ConnectedState == socket->state()) {
 		socket->waitForBytesWritten(1000);
 	}
+	socket->close();
+	socket->deleteLater();
+}
+
+void HttpSocket::sendYoutubeError(QTcpSocket* socket)
+{
+	if (!socket) {
+		return;
+	}
+	disconnect(socket, nullptr, this, nullptr);
+	if (QTcpSocket::ConnectedState == socket->state()) {
+		sendErrorResponse(socket, 502);
+		socket->flush();
+	}
+	socket->close();
+	socket->deleteLater();
+}
+
+void HttpSocket::closeYoutubeSocket(QTcpSocket* socket)
+{
+	if (!socket) {
+		return;
+	}
+	disconnect(socket, nullptr, this, nullptr);
+	if (QTcpSocket::ConnectedState == socket->state()) {
+		socket->flush();
+		socket->waitForBytesWritten(1000);
+	}
+	socket->close();
+	socket->deleteLater();
 }
 
 void HttpSocket::cantataStreams(const QStringList& files)

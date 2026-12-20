@@ -24,21 +24,25 @@
 #ifndef _HTTP_SOCKET_H_
 #define _HTTP_SOCKET_H_
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QList>
 #include <QMap>
+#include <QPointer>
 #include <QSet>
 #include <QTcpServer>
+#include <QTcpSocket>
 
 struct Song;
 class QHostAddress;
-class QTcpSocket;
+class YoutubeClient;
 
 class HttpSocket : public QTcpServer {
 	Q_OBJECT
 
 public:
 	HttpSocket(const QString& iface, quint16 port, bool allowFallback = true);
-	~HttpSocket() override {}
+	~HttpSocket() override;
 
 	QString configuredInterface() { return cfgInterface; }
 	quint16 boundPort();
@@ -50,17 +54,27 @@ public Q_SLOTS:
 Q_SIGNALS:
 	void youtubeResolveStarted(const QString& videoId);
 	void youtubeResolveFinished(const QString& videoId);
+	void error(const QString& message);
 
 private:
+	struct YoutubeJob;
+
 	bool openPort(quint16 p);
 	bool isCantataStream(const QString& file) const;
 	void sendErrorResponse(QTcpSocket* socket, int code);
-	void handleYoutubeRequest(QTcpSocket* socket, const QString& videoId);
+	void startYoutubeRequest(QTcpSocket* socket, const QString& videoId);
+	void finishYoutubeJob(YoutubeJob* job, const QString& mediaUrl, const QString& errorMessage);
+	void cancelYoutubeJob(YoutubeJob* job);
+	void cancelYoutubeJobs();
+	void sendYoutubeRedirect(QTcpSocket* socket, const QString& mediaUrl);
+	void sendYoutubeError(QTcpSocket* socket);
+	void closeYoutubeSocket(QTcpSocket* socket);
 
 private Q_SLOTS:
 	void handleNewConnection();
 	void readClient();
 	void discardClient();
+	void youtubeSocketDisconnected();
 	void cantataStreams(const QStringList& files);
 	void cantataStreams(const QList<Song>& songs, bool isUpdate);
 	void removedIds(const QSet<qint32>& ids);
@@ -70,11 +84,25 @@ private:
 	void setUrlAddress();
 
 private:
+	struct YoutubeJob {
+		QString videoId;
+		YoutubeClient* client = nullptr;
+		QList<QPointer<QTcpSocket>> sockets;
+	};
+
+	struct CachedResolution {
+		QString mediaUrl;
+		qint64 timestamp = 0;
+	};
+
 	QSet<QString> newlyAddedFiles;  // Holds cantata strema filenames as added to MPD via "add"
 	QMap<qint32, QString> streamIds;// Maps MPD playqueue song ID to fileName
 	QString cfgInterface;
 	QString mpdAddr;
 	bool terminated;
+	QElapsedTimer youtubeCacheTimer;
+	QList<YoutubeJob*> youtubeJobs;
+	QHash<QString, CachedResolution> youtubeCache;
 };
 
 #endif

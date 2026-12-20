@@ -60,7 +60,6 @@ public:
 	static bool isPseudoUrl(const QString& url);
 	static QString videoIdFromPseudoUrl(const QString& url);
 	static bool isValidVideoId(const QString& id);
-	static QString resolveSync(const QString& videoId, QString* errorMessage = nullptr, int timeoutMs = 45000);
 	static constexpr int constSearchPageSize = 25;
 
 	// offset is the number of search results to skip.
@@ -78,6 +77,7 @@ private Q_SLOTS:
 	void processFinished(int exitCode, QProcess::ExitStatus exitStatus);
 	void processError(QProcess::ProcessError error);
 	void timeout();
+	void resolveTimeout();
 	void probeMetaDataChanged();
 	void probeFinished();
 	void probeTimeout();
@@ -96,6 +96,7 @@ private:
 private:
 	QProcess* process;
 	QTimer* timeoutTimer;
+	QTimer* resolveTimer;
 	QTimer* probeTimer;
 	QTimer* retryTimer;
 	QNetworkAccessManager* network;
