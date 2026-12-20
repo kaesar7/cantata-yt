@@ -1,0 +1,67 @@
+# Maintainer: Kaesar <git@gud.com>
+
+pkgname=cantata-yt
+pkgver=3.5.0
+pkgrel=1
+pkgdesc='Qt6 graphical client for Music Player Daemon (MPD) with YouTube search and playback integration'
+arch=('x86_64')
+url='https://github.com/nullobsi/cantata'
+license=('GPL-3.0-or-later')
+depends=(
+    'avahi'
+    'dbus'
+    'ffmpeg'
+    'gcc-libs'
+    'glibc'
+    'hicolor-icon-theme'
+    'karchive'
+    'kitemviews'
+    'libcddb'
+    'libcdio'
+    'libcdio-paranoia'
+    'libebur128'
+    'libmtp'
+    'libmusicbrainz5'
+    'media-player-info'
+    'mpg123'
+    'qt6-base'
+    'qt6-multimedia'
+    'qt6-svg'
+    'systemd-libs'
+    'taglib'
+    'udisks2'
+    'zlib'
+)
+makedepends=('cmake' 'ninja')
+optdepends=(
+    'yt-dlp: YouTube search and playback'
+    'mpd: Playback server'
+    'perl-uri: Dynamic playlist support'
+)
+provides=('cantata')
+conflicts=('cantata')
+source=("cantata-$pkgver.tar.gz")
+sha256sums=('a2748a8b97428ff8d40ae435dbeaddbaece10750043ed3fbfc98e99ae9296b33')
+options=('!lto')
+
+build() {
+    cd "$srcdir/cantata-$pkgver"
+
+    # makepkg.conf in this environment uses -march=native; override it so the
+    # resulting package can run on any x86_64 machine it is shared with.
+    CFLAGS="${CFLAGS//-march=native/-march=x86-64 -mtune=generic} -ffile-prefix-map=$srcdir=/buildroot" \
+    CXXFLAGS="${CXXFLAGS//-march=native/-march=x86-64 -mtune=generic} -ffile-prefix-map=$srcdir=/buildroot" \
+    cmake -B build -G Ninja \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_LIBEXECDIR=lib \
+        -DCMAKE_BUILD_TYPE=None \
+        -Wno-dev
+    cmake --build build
+}
+
+package() {
+    cd "$srcdir/cantata-$pkgver"
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

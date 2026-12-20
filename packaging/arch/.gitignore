@@ -1,0 +1,9 @@
+# makepkg build artifacts
+src/
+pkg/
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+makepkg.log
+
+# generated source snapshot
+*.tar.gz
