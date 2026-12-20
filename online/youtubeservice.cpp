@@ -25,10 +25,10 @@
 #include "http/httpserver.h"
 #include "models/roles.h"
 #include "mpd-interface/mpdconnection.h"
-#include "mpd-interface/mpdparseutils.h"
 #include "mpd-interface/song.h"
 #include "support/icon.h"
 #include "youtubebackend.h"
+#include "youtubestreaminfo.h"
 #include "youtubethumbnails.h"
 #include <QSet>
 
@@ -217,18 +217,17 @@ void YoutubeService::searchFailed(const QString& message)
 Song& YoutubeService::fixPath(Song& s) const
 {
 	const QString id = s.file;
-	QString streamName = s.title;
-	if (!s.artist.isEmpty()) {
-		streamName = s.title.isEmpty() ? s.artist : s.artist + Song::constSep + s.title;
-	}
-	if (streamName.isEmpty()) {
-		streamName = id;
-	}
 	const QSet<QString> handlers = MPDConnection::self()->urlHandlers();
 	const bool canResolve = handlers.isEmpty() || handlers.contains(QLatin1String("https"));
 	const QByteArray endpoint = canResolve ? HttpServer::self()->encodeYoutubeUrl(id) : QByteArray();
 	const QString baseUrl = endpoint.isEmpty() ? YoutubeClient::pseudoUrl(id) : QString::fromUtf8(endpoint);
-	s.file = MPDParseUtils::addStreamName(baseUrl, streamName);
+
+	YoutubeStreamInfo info;
+	info.videoId = id;
+	info.title = s.title;
+	info.artist = s.artist;
+	info.duration = s.time;
+	s.file = YoutubeStreamInfo::encodeUrl(baseUrl, info);
 	s.type = Song::Stream;
 	s.setIsFromOnlineService(name());
 	return s;

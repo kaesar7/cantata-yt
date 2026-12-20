@@ -39,9 +39,9 @@ struct Song;
 // Fetches and caches 16:9 YouTube thumbnails.
 //
 // No yt-dlp process is used: only canonical https://i.ytimg.com/vi/<id>/<variant>
-// JPEGs are requested. Video identity is derived from existing Song URLs, so no
-// queue/playlist format changes are needed. Disk cache files are <id>_lq.jpg and
-// <id>_hq.jpg under Cantata's cache directory.
+// JPEGs are requested. Video identity and stream metadata are carried in the
+// stream URL fragment, so no Song/MPD schema changes are needed. Disk cache files
+// are <id>_lq.jpg and <id>_hq.jpg under Cantata's cache directory.
 class YoutubeThumbnails : public QObject {
 	Q_OBJECT
 

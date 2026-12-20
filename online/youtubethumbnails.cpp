@@ -25,7 +25,7 @@
 #include "gui/settings.h"
 #include "mpd-interface/song.h"
 #include "network/networkaccessmanager.h"
-#include "online/youtubebackend.h"
+#include "online/youtubestreaminfo.h"
 #include "support/globalstatic.h"
 #include "support/utils.h"
 #include <QBuffer>
@@ -37,10 +37,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSaveFile>
-#include <QSet>
 #include <QTimer>
 #include <QUrl>
-#include <QUrlQuery>
 #include <algorithm>
 #include <cmath>
 
@@ -110,113 +108,7 @@ YoutubeThumbnails::~YoutubeThumbnails()
 
 QString YoutubeThumbnails::videoIdFromUrl(const QString& raw, bool allowBareId)
 {
-	QString s = raw.trimmed();
-	if (s.isEmpty()) {
-		return QString();
-	}
-	if (allowBareId && YoutubeClient::isValidVideoId(s)) {
-		return s;
-	}
-
-	// Optional identity hint for direct-fallback URLs: ...#StreamName=...&YoutubeId=<id>
-	const QString hinted = Utils::hashParams(s).value(QLatin1String("YoutubeId"));
-	if (YoutubeClient::isValidVideoId(hinted)) {
-		return hinted;
-	}
-
-	if (YoutubeClient::isPseudoUrl(s)) {
-		const QString id = YoutubeClient::videoIdFromPseudoUrl(Utils::removeHash(s));
-		return YoutubeClient::isValidVideoId(id) ? id : QString();
-	}
-
-	static const QLatin1String streamPrefix("cantata-stream-");
-	if (s.startsWith(streamPrefix)) {
-		const QString unwrapped = s.mid(streamPrefix.length());
-		if (unwrapped.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
-		    unwrapped.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
-			s = unwrapped;
-		}
-	}
-
-	s = Utils::removeHash(s);
-	if (!s.contains(QLatin1String("://"))) {
-		static const QLatin1String hostPrefixes[] = {
-			QLatin1String("youtube.com/"), QLatin1String("www.youtube.com/"), QLatin1String("m.youtube.com/"),
-			QLatin1String("music.youtube.com/"), QLatin1String("youtu.be/"), QLatin1String("www.youtu.be/")
-		};
-		bool hostLike = false;
-		for (const QLatin1String& prefix : hostPrefixes) {
-			if (s.startsWith(prefix, Qt::CaseInsensitive)) {
-				hostLike = true;
-				break;
-			}
-		}
-		if (!hostLike) {
-			return QString();
-		}
-		s = QLatin1String("https://") + s;
-	}
-
-	const QUrl u(s);
-	if (!u.isValid()) {
-		return QString();
-	}
-	const QString scheme = u.scheme().toLower();
-	if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
-		return QString();
-	}
-	const QString host = u.host().toLower();
-	const QString path = u.path();
-
-	// Cantata local resolver URL: /youtube/<id>, independent of host/port so old saved links survive IP changes.
-	if (path.startsWith(QLatin1String("/youtube/"))) {
-		QString id = path.mid(9);
-		while (id.endsWith(QLatin1Char('/'))) {
-			id.chop(1);
-		}
-		return YoutubeClient::isValidVideoId(id) ? id : QString();
-	}
-
-	if (host == QLatin1String("googlevideo.com") || host.endsWith(QLatin1String(".googlevideo.com"))) {
-		return QString();
-	}
-
-	if (host == QLatin1String("youtu.be") || host == QLatin1String("www.youtu.be")) {
-		QString id = path.mid(1);
-		const int slash = id.indexOf(QLatin1Char('/'));
-		if (slash >= 0) {
-			id = id.left(slash);
-		}
-		return YoutubeClient::isValidVideoId(id) ? id : QString();
-	}
-
-	static const QSet<QString> youtubeHosts = {
-		QStringLiteral("youtube.com"), QStringLiteral("www.youtube.com"), QStringLiteral("m.youtube.com"),
-		QStringLiteral("music.youtube.com"), QStringLiteral("youtube-nocookie.com"), QStringLiteral("www.youtube-nocookie.com")
-	};
-	if (!youtubeHosts.contains(host)) {
-		return QString();
-	}
-
-	if (path == QLatin1String("/watch") || path == QLatin1String("/watch/")) {
-		const QString id = QUrlQuery(u).queryItemValue(QStringLiteral("v"), QUrl::FullyDecoded);
-		return YoutubeClient::isValidVideoId(id) ? id : QString();
-	}
-
-	static const QLatin1String pathPrefixes[] = {
-		QLatin1String("/shorts/"), QLatin1String("/live/"), QLatin1String("/embed/"), QLatin1String("/v/"), QLatin1String("/vi/")
-	};
-	for (const QLatin1String& prefix : pathPrefixes) {
-		if (path.startsWith(prefix)) {
-			QString id = path.mid(prefix.length());
-			const int slash = id.indexOf(QLatin1Char('/'));
-			if (slash >= 0) {
-				id = id.left(slash);
-			}
-			return YoutubeClient::isValidVideoId(id) ? id : QString();
-		}
-	}
-	return QString();
+	return YoutubeStreamInfo::videoIdFromUrl(raw, allowBareId);
 }
 
 QString YoutubeThumbnails::videoIdFromSong(const Song& song)
@@ -226,7 +118,7 @@ QString YoutubeThumbnails::videoIdFromSong(const Song& song)
 
 bool YoutubeThumbnails::isValidVideoId(const QString& id)
 {
-	return YoutubeClient::isValidVideoId(id);
+	return YoutubeStreamInfo::isValidVideoId(id);
 }
 
 QString YoutubeThumbnails::cacheDir(bool create) const

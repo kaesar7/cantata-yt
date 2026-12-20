@@ -591,7 +591,11 @@ QVariant PlayQueueModel::data(const QModelIndex& index, int role) const
 	}
 	case Cantata::Role_SubText: {
 		const Song& s = songs.at(index.row());
-		return s.artist + Song::constSep + s.displayAlbum();
+		const QString album = s.displayAlbum();
+		if (s.artist.isEmpty()) {
+			return album;
+		}
+		return album.isEmpty() ? s.artist : s.artist + Song::constSep + album;
 	}
 	case Cantata::Role_Time: {
 		const Song& s = songs.at(index.row());
@@ -728,7 +732,8 @@ QVariant PlayQueueModel::data(const QModelIndex& index, int role) const
 		case COL_ARTIST:
 			return song.artist.isEmpty() ? Song::unknown() : song.artist;
 		case COL_ALBUM:
-			if (song.isStream() && song.album.isEmpty()) {
+			// Legacy stream names fill the album column only when rich title/artist are unavailable.
+			if (song.isStream() && song.album.isEmpty() && (song.title.isEmpty() || song.artist.isEmpty())) {
 				QString n = song.name();
 				if (!n.isEmpty()) {
 					return n;

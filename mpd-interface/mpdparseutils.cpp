@@ -28,6 +28,7 @@
 #include "mpdstats.h"
 #include "mpdstatus.h"
 #include "online/onlineservice.h"
+#include "online/youtubestreaminfo.h"
 #include "online/podcastservice.h"
 #include "output.h"
 #include "partition.h"
@@ -429,12 +430,20 @@ Song MPDParseUtils::parseSong(const QList<QByteArray>& lines, Location location)
 		song.addGenre(Song::unknown());
 	}
 
+	const QString sourceFile = song.file;
+
 	if (Loc_Library == location) {
 		song.guessTags();
 		song.fillEmptyFields();
 	}
 	else if (Loc_Streams == location) {
-		song.setName(getAndRemoveStreamName(song.file, true));
+		const YoutubeStreamInfo info = YoutubeStreamInfo::fromUrl(sourceFile);
+		if (info.hasMetadata()) {
+			info.applyToSong(song);
+		}
+		else {
+			song.setName(getAndRemoveStreamName(song.file, true));
+		}
 	}
 	else {
 		QString origFile = song.file;
@@ -517,6 +526,14 @@ Song MPDParseUtils::parseSong(const QList<QByteArray>& lines, Location location)
 		if (Song::OnlineSvrTrack != song.type && PodcastService::isPodcastFile(song.file)) {
 			song.setIsFromOnlineService(PodcastService::constName);
 			song.albumartist = song.artist = PodcastService::constName;
+		}
+	}
+
+	// Structured YouTube metadata is authoritative for YouTube streams.
+	if (song.isStream() && !sourceFile.isEmpty()) {
+		const YoutubeStreamInfo info = YoutubeStreamInfo::fromUrl(sourceFile);
+		if (info.hasMetadata()) {
+			info.applyToSong(song);
 		}
 	}
 	return song;

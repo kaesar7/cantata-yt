@@ -55,6 +55,16 @@ static const QString constTuneIn = QLatin1String("opml.radiotime.com");
 static const QString constTuneInFmt = QLatin1String("render=json&formats=mp3,aac,ogg,hls");
 static const QString constTuneInNotCompat = QLatin1String("service/Audio/notcompatible");
 
+static QString unprefixStreamUrl(const QString& url)
+{
+	return url.startsWith(StreamsModel::constPrefix) ? url.mid(StreamsModel::constPrefix.length()) : url;
+}
+
+static QString appendStreamMetadata(const QString& url, const YoutubeStreamInfo& info, const QString& name)
+{
+	return info.hasMetadata() ? YoutubeStreamInfo::encodeUrl(url, info) : MPDParseUtils::addStreamName(url, name);
+}
+
 static QString parsePlaylist(const QByteArray& data, const QString& key, const QSet<QString>& handlers)
 {
 	QStringList lines = QString(data).split('\n', CANTATA_SKIP_EMPTY);
@@ -240,6 +250,10 @@ void StreamFetcher::doNext()
 		current = todo.takeFirst();
 		QUrl u(current);
 		currentName = MPDParseUtils::getStreamName(current);
+		currentYoutube = YoutubeStreamInfo::fromUrl(current);
+		if (currentYoutube.hasMetadata()) {
+			currentName = currentYoutube.displayName();
+		}
 		QString report = currentName;
 		if (report.isEmpty()) {
 			report = u.toString();
@@ -265,7 +279,7 @@ void StreamFetcher::doNext()
 			const QByteArray endpoint = HttpServer::self()->encodeYoutubeUrl(id);
 			if (!endpoint.isEmpty()) {
 				DBUG << "use local resolver" << endpoint;
-				done.append(MPDParseUtils::addStreamName(QString::fromUtf8(endpoint), currentName));
+				done.append(appendStreamMetadata(QString::fromUtf8(endpoint), currentYoutube, currentName));
 				doNext();
 				return;
 			}
@@ -276,7 +290,7 @@ void StreamFetcher::doNext()
 		// MPD 0.19.2 can handle m3u8
 		if (u.path().endsWith(QLatin1String(".m3u8"))) {
 			DBUG << "use orig (m3u8)" << current;
-			done.append(MPDParseUtils::addStreamName(current.startsWith(StreamsModel::constPrefix) ? current.mid(StreamsModel::constPrefix.length()) : current, currentName));
+			done.append(appendStreamMetadata(unprefixStreamUrl(current), currentYoutube, currentName));
 		}
 		else if (u.scheme().startsWith(StreamsModel::constPrefix)) {
 			data.clear();
@@ -295,7 +309,7 @@ void StreamFetcher::doNext()
 		}
 		else {
 			DBUG << "use orig" << current;
-			done.append(MPDParseUtils::addStreamName(current, currentName));
+			done.append(appendStreamMetadata(current, currentYoutube, currentName));
 		}
 	}
 
@@ -316,6 +330,8 @@ void StreamFetcher::cancel()
 	row = 0;
 	data.clear();
 	current = QString();
+	currentName.clear();
+	currentYoutube = YoutubeStreamInfo();
 	cancelJob();
 	youtube->cancel();
 	emit status(QString());
@@ -325,7 +341,7 @@ void StreamFetcher::youtubeResolved(const QString& url)
 {
 	DBUG << url;
 	if (!url.isEmpty()) {
-		done.append(MPDParseUtils::addStreamName(url, currentName));
+		done.append(appendStreamMetadata(url, currentYoutube, currentName));
 	}
 	doNext();
 }
@@ -394,7 +410,7 @@ void StreamFetcher::jobFinished(NetworkJob* reply)
 				}
 				else {
 					DBUG << "use (empty/current)" << current;
-					done.append(MPDParseUtils::addStreamName(current.startsWith(StreamsModel::constPrefix) ? current.mid(StreamsModel::constPrefix.length()) : current, currentName));
+					done.append(appendStreamMetadata(unprefixStreamUrl(current), currentYoutube, currentName));
 				}
 			}
 			else if (u.startsWith(QLatin1String("http://")) && ++redirects < constMaxRedirects) {
@@ -410,12 +426,12 @@ void StreamFetcher::jobFinished(NetworkJob* reply)
 			}
 			else {
 				DBUG << "use" << u;
-				done.append(MPDParseUtils::addStreamName(u, currentName));
+				done.append(appendStreamMetadata(u, currentYoutube, currentName));
 			}
 		}
 		else {
 			DBUG << "error " << reply->errorString() << " - use" << current;
-			done.append(MPDParseUtils::addStreamName(current.startsWith(StreamsModel::constPrefix) ? current.mid(StreamsModel::constPrefix.length()) : current, currentName));
+			done.append(appendStreamMetadata(unprefixStreamUrl(current), currentYoutube, currentName));
 		}
 
 		if (!redirected) {

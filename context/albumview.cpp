@@ -133,8 +133,15 @@ void AlbumView::refresh()
 
 void AlbumView::update(const Song& song, bool force)
 {
-	QString streamName = song.isStandardStream() && song.album.isEmpty() ? song.name() : QString();
-	if (!streamName.isEmpty() && streamName != currentSong.name()) {
+	QString streamName;
+	if (song.isStandardStream() && song.album.isEmpty()) {
+		streamName = !song.title.isEmpty() && !song.artist.isEmpty() ? song.title : song.name();
+	}
+	if (!streamName.isEmpty()) {
+		const bool currentStream = currentSong.isStandardStream() && currentSong.album.isEmpty();
+		if (currentStream && !song.isDifferent(currentSong)) {
+			return;
+		}
 		abort();
 		currentSong = song;
 		clearDetails();

@@ -212,18 +212,25 @@ QVariantMap Mpris::Metadata() const
 		QString title = currentSong.title;
 
 		if (currentSong.isStandardStream()) {
-			if (artist.isEmpty()) {
-				artist = currentSong.name();
-			}
-			else if (album.isEmpty()) {
-				album = currentSong.name();
-			}
-			if (title.isEmpty()) {
-				title = tr("(Stream)");
+			const QString streamName = currentSong.name();
+			if (title.isEmpty() || artist.isEmpty()) {
+				if (artist.isEmpty() && !streamName.isEmpty()) {
+					artist = streamName;
+				}
+				else if (album.isEmpty() && !streamName.isEmpty()) {
+					album = streamName;
+				}
+				if (title.isEmpty()) {
+					title = tr("(Stream)");
+				}
 			}
 		}
-		if (currentSong.time > 0) {
-			metadataMap.insert("mpris:length", convertTime(currentSong.time));
+		qint64 length = currentSong.time;
+		if (length <= 0 && status && status->songId() == currentSong.id && status->timeTotal() > 0) {
+			length = status->timeTotal();
+		}
+		if (length > 0) {
+			metadataMap.insert("mpris:length", convertTime(length));
 		}
 		if (!album.isEmpty()) {
 			metadataMap.insert("xesam:album", album);

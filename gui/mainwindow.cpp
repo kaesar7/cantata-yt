@@ -66,6 +66,7 @@
 #endif
 #include "http/httpserver.h"
 #include "online/onlineservicespage.h"
+#include "online/youtubestreaminfo.h"
 #ifdef TagLib_FOUND
 #include "tags/tageditor.h"
 #include "tags/tags.h"
@@ -1990,12 +1991,15 @@ void MainWindow::updateWindowTitle()
 
 QString MainWindow::youtubeVideoName(const QString& videoId) const
 {
-	const QString marker = QLatin1String("/youtube/") + videoId;
 	PlayQueueModel* queue = PlayQueueModel::self();
 	for (int row = 0; row < queue->rowCount(); ++row) {
 		const Song song = queue->getSongByRow(row);
-		if (!song.file.contains(marker)) {
+		const YoutubeStreamInfo info = YoutubeStreamInfo::fromUrl(song.file);
+		if (info.videoId != videoId) {
 			continue;
+		}
+		if (info.hasMetadata()) {
+			return info.displayName();
 		}
 		if (!song.name().isEmpty()) {
 			return song.name();

@@ -162,6 +162,10 @@ static bool isAlbumHeader(const QModelIndex& index)
 
 static QString streamText(const Song& song, const QString& trackTitle, bool useName = true)
 {
+	// Enriched streams carry real title/artist; never append the derived display name.
+	if (!song.title.isEmpty() && !song.artist.isEmpty()) {
+		return song.title + Song::constSep + song.artist;
+	}
 	if (song.album.isEmpty() && song.albumArtist().isEmpty()) {
 		QString songName = song.name();
 		return song.title.isEmpty() && songName.isEmpty()
@@ -172,14 +176,7 @@ static QString streamText(const Song& song, const QString& trackTitle, bool useN
 				? songName
 				: (song.title + Song::constSep + songName);
 	}
-	else if (!song.title.isEmpty() && !song.artist.isEmpty()) {
-		QString name = song.name();
-		return song.artist + Song::constSep + (!useName || name.isEmpty() ? song.title : song.title.isEmpty() ? name
-		                                                                                                      : (song.title + Song::constSep + name));
-	}
-	else {
-		return trackTitle;
-	}
+	return trackTitle;
 }
 
 GroupedViewDelegate::GroupedViewDelegate(GroupedView* p)
@@ -284,9 +281,16 @@ void GroupedViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
 		if (stream) {
 			QModelIndex next = index.sibling(index.row() + 1, 0);
 			quint16 nextKey = next.isValid() ? next.data(Cantata::Role_Key).toUInt() : (quint16)Song::Null_Key;
-			if (nextKey != song.key && !song.name().isEmpty()) {
-				title = song.name();
-				track = streamText(song, trackTitle, false);
+			const bool enriched = !song.title.isEmpty() && !song.artist.isEmpty();
+			if (nextKey != song.key && (enriched || !song.name().isEmpty())) {
+				if (enriched) {
+					title = song.artist;
+					track = song.title;
+				}
+				else {
+					title = song.name();
+					track = streamText(song, trackTitle, false);
+				}
 			}
 			else {
 				title = song.isCdda() ? tr("Audio CD") : tr("Streams");

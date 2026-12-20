@@ -883,7 +883,13 @@ QString Song::mainText() const
 
 	QString n = name();
 	if (isStream() && !isCantataStream() && !isCdda() && !isDlnaStream()) {
-		return n.isEmpty() ? Song::unknown() : n;
+		if (!title.isEmpty() && !artist.isEmpty()) {
+			return title;
+		}
+		if (!n.isEmpty()) {
+			return n;
+		}
+		return title.isEmpty() ? Song::unknown() : title;
 	}
 	else if (title.isEmpty() && artist.isEmpty() && (!n.isEmpty() || !file.isEmpty())) {
 		return n.isEmpty() ? file : n;
@@ -900,12 +906,16 @@ QString Song::subText() const
 	}
 
 	if (isStream() && !isCantataStream() && !isCdda() && !isDlnaStream()) {
+		if (!title.isEmpty() && !artist.isEmpty()) {
+			return artist;
+		}
 		if (artist.isEmpty() && title.isEmpty() && !name().isEmpty()) {
 			return QObject::tr("(Stream)");
 		}
-		else {
-			return artist.isEmpty() ? title : artistSong();
+		if (artist.isEmpty()) {
+			return title;
 		}
+		return title.isEmpty() ? artist : artistSong();
 	}
 	else if (album.isEmpty() && artist.isEmpty() && (!useComposer() || composer().isEmpty())) {
 		return mainText().isEmpty() ? QString() : Song::unknown();

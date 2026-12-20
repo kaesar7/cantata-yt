@@ -428,7 +428,8 @@ QVariant PlaylistsModel::data(const QModelIndex& index, int role) const
 				case COL_ARTIST:
 					return s->artist.isEmpty() ? Song::unknown() : s->artist;
 				case COL_ALBUM:
-					if (s->isStream() && s->album.isEmpty()) {
+					// Legacy stream names fill the album column only when rich title/artist are unavailable.
+					if (s->isStream() && s->album.isEmpty() && (s->title.isEmpty() || s->artist.isEmpty())) {
 						QString n = s->name();
 						if (!n.isEmpty()) {
 							return n;

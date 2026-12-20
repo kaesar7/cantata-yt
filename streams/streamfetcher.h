@@ -24,6 +24,7 @@
 #ifndef STREAMFETCHER_H
 #define STREAMFETCHER_H
 
+#include "online/youtubestreaminfo.h"
 #include <QByteArray>
 #include <QList>
 #include <QObject>
@@ -69,6 +70,7 @@ private:
 	NetworkJob* job;
 	QString current;
 	QString currentName;
+	YoutubeStreamInfo currentYoutube;
 	QStringList todo;
 	QStringList done;
 	int row;
