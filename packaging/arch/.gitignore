@@ -1,6 +1,7 @@
 # makepkg build artifacts
 src/
 pkg/
+/cantata-yt/
 *.pkg.tar.zst
 *.pkg.tar.zst.sig
 makepkg.log
