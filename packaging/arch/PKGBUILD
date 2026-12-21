@@ -1,11 +1,11 @@
-# Maintainer: Kaesar <git@gud.com>
+# Maintainer: Kaesar <11705632+kaesar7@users.noreply.github.com>
 
 pkgname=cantata-yt
 pkgver=3.5.0
 pkgrel=1
 pkgdesc='Qt6 graphical client for Music Player Daemon (MPD) with YouTube search and playback integration'
 arch=('x86_64')
-url='https://github.com/nullobsi/cantata'
+url='https://github.com/kaesar7/cantata-yt'
 license=('GPL-3.0-or-later')
 depends=(
     'avahi'
@@ -32,7 +32,7 @@ depends=(
     'udisks2'
     'zlib'
 )
-makedepends=('cmake' 'ninja')
+makedepends=('cmake' 'git' 'ninja')
 optdepends=(
     'yt-dlp: YouTube search and playback'
     'mpd: Playback server'
@@ -40,12 +40,12 @@ optdepends=(
 )
 provides=('cantata')
 conflicts=('cantata')
-source=("cantata-$pkgver.tar.gz")
-sha256sums=('a2748a8b97428ff8d40ae435dbeaddbaece10750043ed3fbfc98e99ae9296b33')
+source=("git+https://github.com/kaesar7/cantata-yt.git#branch=youtube-search")
+sha256sums=('SKIP')
 options=('!lto')
 
 build() {
-    cd "$srcdir/cantata-$pkgver"
+    cd "$srcdir/cantata-yt"
 
     # makepkg.conf in this environment uses -march=native; override it so the
     # resulting package can run on any x86_64 machine it is shared with.
@@ -61,7 +61,7 @@ build() {
 }
 
 package() {
-    cd "$srcdir/cantata-$pkgver"
+    cd "$srcdir/cantata-yt"
     DESTDIR="$pkgdir" cmake --install build
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

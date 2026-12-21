@@ -2,10 +2,11 @@ pkgbase = cantata-yt
 	pkgdesc = Qt6 graphical client for Music Player Daemon (MPD) with YouTube search and playback integration
 	pkgver = 3.5.0
 	pkgrel = 1
-	url = https://github.com/nullobsi/cantata
+	url = https://github.com/kaesar7/cantata-yt
 	arch = x86_64
 	license = GPL-3.0-or-later
 	makedepends = cmake
+	makedepends = git
 	makedepends = ninja
 	depends = avahi
 	depends = dbus
@@ -36,7 +37,7 @@ pkgbase = cantata-yt
 	provides = cantata
 	conflicts = cantata
 	options = !lto
-	source = cantata-3.5.0.tar.gz
-	sha256sums = a2748a8b97428ff8d40ae435dbeaddbaece10750043ed3fbfc98e99ae9296b33
+	source = git+https://github.com/kaesar7/cantata-yt.git#branch=youtube-search
+	sha256sums = SKIP
 
 pkgname = cantata-yt
