@@ -111,6 +111,112 @@ static bool isRetryableProbeFailure(int status)
 	return 0 == status || 403 == status || 408 == status || 429 == status || status >= 500;
 }
 
+static const QLatin1String constRangeQueryItem("range");
+static const QLatin1String constClenQueryItem("clen");
+
+static qint64 parseContentRangeTotal(const QByteArray& contentRange)
+{
+	// e.g. "bytes 0-1/4304334"
+	const int slash = contentRange.lastIndexOf('/');
+	if (slash < 0) {
+		return 0;
+	}
+	bool ok = false;
+	const qint64 total = contentRange.mid(slash + 1).trimmed().toLongLong(&ok);
+	return ok && total > 0 ? total : 0;
+}
+
+static qint64 mediaSizeFromUrl(const QString& url)
+{
+	bool ok = false;
+	const qint64 size = QUrlQuery(QUrl(url)).queryItemValue(constClenQueryItem).toLongLong(&ok);
+	return ok && size > 0 ? size : 0;
+}
+
+static bool signatureAllowsRange(const QUrl& url)
+{
+	const QUrlQuery query(url);
+	// A googlevideo signature only covers the parameters listed in its
+	// corresponding *params parameter. Appending range is safe only when
+	// each present signature has such a list and none of them includes range.
+	struct SignatureParams {
+		const char* signature;
+		const char* params;
+	};
+	static const SignatureParams pairs[] = {
+			{"sig", "sparams"},
+			{"signature", "sparams"},
+			{"lsig", "lsparams"}};
+	for (const SignatureParams& pair : pairs) {
+		if (!query.hasQueryItem(QLatin1String(pair.signature))) {
+			continue;
+		}
+		if (!query.hasQueryItem(QLatin1String(pair.params))) {
+			return false;
+		}
+		const QString params = query.queryItemValue(QLatin1String(pair.params), QUrl::FullyDecoded);
+		for (const QString& param : params.split(QLatin1Char(','))) {
+			if (param.trimmed() == constRangeQueryItem) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+static bool isPlaylistUrl(const QUrl& url)
+{
+	if (url.path().endsWith(QLatin1String(".m3u8"), Qt::CaseInsensitive)) {
+		return true;
+	}
+	const QString mime = QUrlQuery(url).queryItemValue(QLatin1String("mime"), QUrl::FullyDecoded).toLower();
+	return mime.contains(QLatin1String("mpegurl"));
+}
+
+// YouTube's googlevideo servers can reset an unbounded GET before the end of
+// the file. MPD's curl input plugin only sends a Range header when seeking,
+// so normal playback used to receive a truncated stream, which ffmpeg
+// reported as a premature end and MPD turned into a skip to the next track.
+// Asking for the complete byte range explicitly (as yt-dlp's DASH downloads
+// and the YouTube web player do) keeps the transfer complete. A Range request
+// header, such as the one MPD sends when seeking, still takes precedence over
+// this query parameter.
+static QString addFullByteRange(const QString& url, qint64 totalSize)
+{
+	if (totalSize <= 0) {
+		return url;
+	}
+	const QUrl parsed(url);
+	if (!parsed.isValid()) {
+		return url;
+	}
+	const QString scheme = parsed.scheme().toLower();
+	const QString host = parsed.host().toLower();
+	if ((scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+	    || (host != QLatin1String("googlevideo.com") && !host.endsWith(QLatin1String(".googlevideo.com")))) {
+		return url;
+	}
+	const QString path = parsed.path();
+	// Direct googlevideo media files use /videoplayback. HLS manifests and
+	// live segment paths (e.g. /videoplayback/id/.../file/seg.ts) are not
+	// direct files and must not receive this parameter.
+	if (path != QLatin1String("/videoplayback") || isPlaylistUrl(parsed)) {
+		return url;
+	}
+	// yt-dlp's direct googlevideo formats do not carry a range parameter.
+	// Leave an existing one alone rather than risking a signed-URL mismatch
+	// or the first of two duplicate range parameters silently winning.
+	if (QUrlQuery(parsed).hasQueryItem(constRangeQueryItem) || !signatureAllowsRange(parsed)) {
+		return url;
+	}
+	// Media URLs normally have no fragment; keep one intact if it ever does.
+	const int hashPos = url.indexOf(QLatin1Char('#'));
+	const QString base = hashPos >= 0 ? url.left(hashPos) : url;
+	const QString fragment = hashPos >= 0 ? url.mid(hashPos) : QString();
+	const QChar separator = base.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?');
+	return base + separator + QLatin1String("range=0-") + QString::number(totalSize - 1) + fragment;
+}
+
 YoutubeClient::YoutubeClient(QObject* parent)
 	: QObject(parent), process(nullptr), timeoutTimer(new QTimer(this)), resolveTimer(new QTimer(this)), probeTimer(new QTimer(this)), retryTimer(new QTimer(this)), network(nullptr), probeReply(nullptr),
 	  operation(None), searchRequested(0), extractionAttempt(0), probeAttempt(0)
@@ -356,7 +462,13 @@ void YoutubeClient::probeTimeout()
 
 void YoutubeClient::finishProbeSuccess()
 {
-	const QString url = mediaUrl;
+	// The probe's 206 response reports the total media size; fall back to the
+	// URL's clen parameter when Content-Range is unavailable.
+	qint64 totalSize = probeReply ? parseContentRangeTotal(probeReply->rawHeader("Content-Range")) : 0;
+	if (totalSize <= 0) {
+		totalSize = mediaSizeFromUrl(mediaUrl);
+	}
+	const QString url = addFullByteRange(mediaUrl, totalSize);
 	cleanup();
 	Q_EMIT resolveFinished(url);
 }

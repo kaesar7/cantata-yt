@@ -105,10 +105,16 @@ Cantata may also use the following optional libraries:
     briefly return HTTP 403, so such responses are retried after short delays,
     then yt-dlp is asked to re-resolve without the player client that produced
     the rejected URL. If the URL still cannot be validated, no redirect is
-    returned and Cantata reports the error in its UI. Requests for the same
-    video are coalesced while a resolution is in progress, so the multiple
-    range requests MPD makes for a seek share one yt-dlp run. If the resolver
-    is unavailable, tracks fall back to direct media URLs, which are
+    returned and Cantata reports the error in its UI. Because googlevideo
+    throttles and resets large unbounded downloads before the end of the file,
+    resolved direct media URLs are given an explicit full byte-range query
+    parameter (range=0-<size-1>) when their size is known, covering both the
+    redirect and the direct fallback paths. Existing range parameters, HLS/live
+    playlists, and URLs of unknown size are left unchanged; a Range request
+    header from MPD, such as when seeking, still takes precedence. Requests for
+    the same video are coalesced while a resolution is in progress, so the
+    multiple range requests MPD makes for a seek share one yt-dlp run. If the
+    resolver is unavailable, tracks fall back to direct media URLs, which are
     time-limited. When a paused YouTube stream is resumed from Cantata after
     a pause of at least 60 seconds, Cantata seeks to the current position
     before unpausing so MPD reopens the resolver URL and gets a fresh media
